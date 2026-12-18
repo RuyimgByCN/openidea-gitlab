@@ -1,0 +1,152 @@
+id = "ruyimg.gitlab"
+name = "GitLab"
+version = "0.1.0"
+description = "GitLab.com and self-managed GitLab in OpenIDEA. Lists your projects in Get from Version Control, and creates, checks out, approves and merges merge requests. Also opens the current lines on GitLab, and lists pipelines and issues."
+authors = ["RuyimgByCN"]
+license = "Apache-2.0"
+categories = ["vcs"]
+icon = "icon.svg"
+engines.openidea = "^1.24"
+wasm = "dist/plugin.wasm"
+activation = ["on-command:*", "on-view:merge-requests", "on-view:pipelines", "on-view:issues", "on-view:cloneSources/gitlab", "on-event:vcs-changed"]
+
+[capabilities]
+required = ["vcs.read", "project.read", "editor.read", "net:gitlab.com", "secrets"]
+optional = ["net:setting:server", "net.http:setting:server", "clipboard", "process:git", "events"]
+
+[capabilities.reasons]
+"net:gitlab.com" = "Loads gitlab.com projects, merge requests, pipelines and issues."
+"net:setting:server" = "Calls the self-managed GitLab URL from Settings."
+"net.http:setting:server" = "Calls that server when its URL is plain HTTP."
+"secrets" = "Sends the personal access token on GitLab requests. The plugin never reads it."
+"clipboard" = "Copies the GitLab link for the current file."
+"process:git" = "Checks out a merge request branch and pushes a shared project."
+"events" = "Shows the current branch's merge request in the status bar."
+"vcs.read" = "Reads the current repository, branch and remotes."
+"project.read" = "Resolves the open file inside the Git repository."
+"editor.read" = "Reads the selection for a snippet and for the GitLab line link."
+
+[[contributes.secrets]]
+name = "token"
+label = "GitLab personal access token"
+description = "A token with the api and read_user scopes. GitLab: Create Access Token opens the page."
+
+[contributes.settings]
+title = "GitLab"
+schema = "settings.schema.json"
+
+[[contributes.cloneSources]]
+id = "gitlab"
+label = "GitLab"
+icon = "icon.svg"
+web = "clone/index.html"
+
+[[contributes.views]]
+id = "merge-requests"
+title = "GitLab"
+icon = "icon.svg"
+location = "left"
+group = "gitlab"
+
+[[contributes.views]]
+id = "pipelines"
+title = "Pipelines"
+group = "gitlab"
+location = "left"
+
+[[contributes.views]]
+id = "issues"
+title = "Issues"
+group = "gitlab"
+location = "left"
+
+[[contributes.commands]]
+id = "open-on-gitlab"
+title = "GitLab: Open on GitLab"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "copy-link"
+title = "GitLab: Copy Link"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "create-merge-request"
+title = "GitLab: Create Merge Request"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "checkout-merge-request"
+title = "GitLab: Check Out Merge Request"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "approve-merge-request"
+title = "GitLab: Approve Merge Request"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "merge-merge-request"
+title = "GitLab: Merge Merge Request"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "create-snippet"
+title = "GitLab: Create Snippet"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "share-project"
+title = "GitLab: Share Project"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "create-issue"
+title = "GitLab: Create Issue"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "create-token"
+title = "GitLab: Create Access Token"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "show-merge-requests"
+title = "GitLab: Show Merge Requests"
+category = "GitLab"
+
+[[contributes.menus]]
+menu = "openIn"
+command = "open-on-gitlab"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "copy-link"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "create-snippet"
+
+[[contributes.menus]]
+menu = "projectView.context"
+command = "open-on-gitlab"
+
+[[contributes.menus]]
+menu = "projectView.context"
+command = "copy-link"
+
+[[contributes.menus]]
+menu = "tools"
+command = "create-merge-request"
+
+[[contributes.menus]]
+menu = "tools"
+command = "share-project"
+
+[[contributes.statusBar]]
+id = "branch-mr"
+text = "GitLab"
+tooltip = "The current branch's GitLab merge request"
+command = "show-merge-requests"
+align = "right"
+priority = 20

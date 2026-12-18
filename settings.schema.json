@@ -1,0 +1,13 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "server": {
+      "type": "string",
+      "title": "GitLab server",
+      "description": "HTTPS or HTTP URL of a self-managed GitLab, such as https://gitlab.example.com. Empty uses https://gitlab.com. The IDE asks you to approve the host when you apply this.",
+      "default": ""
+    }
+  }
+}
