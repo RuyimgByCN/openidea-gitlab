@@ -24,6 +24,28 @@ Plugin id: `ruyimg.gitlab` (`engines.openidea = "^1.26"`).
   - Status bar popup menu (`set_window_status_item_menu`) showing the current branch's MR and quick actions, auto-hidden outside GitLab repositories.
 - **Snippets, Links & Sharing**: Open/copy file & line links, create project or personal snippets with visibility choice, and share local repositories to GitLab.
 
+## Permissions & Capabilities
+
+### Required
+
+- `net:gitlab.com`: Connects to `gitlab.com` to load projects, merge requests, inline diffs, pipelines, CI lint, to-dos, and issues.
+- `secrets`: Stores personal access tokens and OAuth tokens in the OS keychain and injects them into GitLab API requests (`PRIVATE-TOKEN: {{secret:...}}`). The plugin never reads secrets back.
+- `storage`: Persists multi-instance server metadata (non-secret host/label), view filters, viewed file marks, MR list cache, and clone protocol preference.
+- `vcs.read`: Reads the current repository, branch, remotes, commit log, and Git menu context.
+- `project.read`: Resolves open files inside the Git repository and reads `.gitlab-ci.yml` and `.gitlab/merge_request_templates/*.md`.
+- `editor.read`: Reads the active selection/caret for GitLab line links and snippet creation.
+
+### Optional
+
+- `net:setting:server` / `net.http:setting:server`: Connects to the self-managed GitLab host configured in **Settings › Plugins › GitLab › GitLab server** (and plain HTTP when its URL is `http://`).
+- `net:setting:extraServer` / `net.http:setting:extraServer`: Connects to the optional second self-managed GitLab host configured in **Settings › Plugins › GitLab › Additional GitLab server**.
+- `process:git`: Runs `git` with validated arguments only (checking out MR branches/worktrees, stashing dirty working trees on confirmation, and pushing shared or unpushed branches).
+- `project.write`: Applies GitLab merge request ```` ```suggestion ```` blocks locally when you click **Apply Locally**.
+- `vcs.write`: Inserts selected GitLab issue references (`Closes #N` / `Fixes #N` / `Refs #N`) into the pending commit message.
+- `editor.write`: Inserts a chosen GitLab snippet at the editor caret.
+- `clipboard`: Copies GitLab links for files, commits, merge requests, pipelines, and issues.
+- `events`: Updates the status bar, auto-loads branch MR review mode, handles inline diff review actions and job log tab actions, renders editor `#N`/`!N` decorations, lints `.gitlab-ci.yml` on save, and polls watched pipelines.
+
 ## Build & Test
 
 ```sh
