@@ -540,12 +540,10 @@ submenu = "GitLab"
 [[contributes.menus]]
 menu = "git.branch.context"
 command = "create-mr-for-branch"
-submenu = "GitLab"
 
 [[contributes.menus]]
 menu = "git.branch.context"
 command = "open-branch-on-gitlab"
-submenu = "GitLab"
 
 # ─── View Item Context Menus ─────────────────────────────────────────────────
 
