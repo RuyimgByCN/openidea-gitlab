@@ -47,11 +47,7 @@ pub struct SyntaxForeground {
 impl SyntaxMark {
     /// A mark in a theme token, `rainbow-1` … `rainbow-5`.
     pub fn new(range: Range, token: impl Into<String>) -> Self {
-        Self {
-            range,
-            token: token.into(),
-            foreground: None,
-        }
+        Self { range, token: token.into(), foreground: None }
     }
 
     /// A mark in its own colours: `dark` on dark themes, `light` on light ones.
@@ -59,10 +55,7 @@ impl SyntaxMark {
         Self {
             range,
             token: String::new(),
-            foreground: Some(SyntaxForeground {
-                dark: dark.into(),
-                light: light.into(),
-            }),
+            foreground: Some(SyntaxForeground { dark: dark.into(), light: light.into() }),
         }
     }
 }

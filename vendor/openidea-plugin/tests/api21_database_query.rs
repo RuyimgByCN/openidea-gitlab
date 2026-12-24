@@ -1,6 +1,5 @@
 use openidea_plugin::{
-    ConnectedDataSource, DatabaseQueryColumn, DatabaseQueryResult, DatabaseTableSummary, Error,
-    host, mock::MockHost,
+    ConnectedDataSource, DatabaseQueryColumn, DatabaseQueryResult, DatabaseTableSummary, Error, host, mock::MockHost,
 };
 
 #[test]
@@ -21,26 +20,16 @@ fn schema_discovery_and_query_execution_enforce_separate_grants_and_trust() {
         "/project",
         "primary",
         "public",
-        vec![DatabaseTableSummary {
-            name: "sys_user".into(),
-            kind: "table".into(),
-            comment: Some("Users".into()),
-        }],
+        vec![DatabaseTableSummary { name: "sys_user".into(), kind: "table".into(), comment: Some("Users".into()) }],
     );
 
     let p = host::projects().unwrap().remove(0);
     assert_eq!(p.connected_data_sources().unwrap().len(), 1);
     assert_eq!(p.database_schemas("primary").unwrap(), vec!["public"]);
-    assert_eq!(
-        p.database_tables("primary", "public").unwrap()[0].name,
-        "sys_user"
-    );
+    assert_eq!(p.database_tables("primary", "public").unwrap()[0].name, "sys_user");
 
     // `database.schema` alone must NOT allow `database.query`.
-    assert!(matches!(
-        p.database_execute_query("primary", "SELECT 1", None),
-        Err(Error::Denied(_))
-    ));
+    assert!(matches!(p.database_execute_query("primary", "SELECT 1", None), Err(Error::Denied(_))));
 
     let mock_q = MockHost::install().with_capabilities(&["database.query", "project.read"]);
     mock_q.set_project_root(Some("/project"));
@@ -49,10 +38,7 @@ fn schema_discovery_and_query_execution_enforce_separate_grants_and_trust() {
         "primary",
         "SELECT id FROM sys_user",
         DatabaseQueryResult {
-            columns: vec![DatabaseQueryColumn {
-                name: "id".into(),
-                type_name: "BIGINT".into(),
-            }],
+            columns: vec![DatabaseQueryColumn { name: "id".into(), type_name: "BIGINT".into() }],
             rows: vec![vec![Some("1".into())], vec![Some("2".into())]],
             affected: None,
             has_more: false,
@@ -60,15 +46,10 @@ fn schema_discovery_and_query_execution_enforce_separate_grants_and_trust() {
         },
     );
     let pq = host::projects().unwrap().remove(0);
-    let res = pq
-        .database_execute_query("primary", "SELECT id FROM sys_user", Some(1))
-        .unwrap();
+    let res = pq.database_execute_query("primary", "SELECT id FROM sys_user", Some(1)).unwrap();
     assert_eq!(res.rows.len(), 1);
     assert!(res.has_more);
 
     mock_q.set_restricted(true);
-    assert!(matches!(
-        pq.database_execute_query("primary", "SELECT id FROM sys_user", None),
-        Err(Error::Denied(_))
-    ));
+    assert!(matches!(pq.database_execute_query("primary", "SELECT id FROM sys_user", None), Err(Error::Denied(_))));
 }

@@ -1,55 +1,35 @@
 # GitLab for OpenIDEA
 
-Lists projects from GitLab.com or a self-managed GitLab in **Get from Version Control**, and works with the current repository: merge requests, pipelines, issues, snippets, and sharing a project.
+GitLab.com and self-managed GitLab integration for OpenIDEA (Plugin API 1.26).
 
-Plugin id: `ruyimg.gitlab`. It needs OpenIDEA plugin API 1.24 (`engines.openidea = "^1.24"`).
+Plugin id: `ruyimg.gitlab` (`engines.openidea = "^1.26"`).
 
-## Private GitLab
+## Features
 
-Settings › Plugins › GitLab › **GitLab server** is the HTTPS (or HTTP) origin, for example `https://gitlab.example.com`. Leave it empty for `https://gitlab.com`. Applying the setting asks you to approve that host (`net:setting:server`, and `net.http:setting:server` when the URL is plain HTTP).
+- **Multi-instance accounts (`secretGroups`)**: Configure multiple GitLab.com / self-managed instances via **GitLab: Manage Accounts**, or use the default **GitLab server** setting + `token` secret. Remotes are matched automatically by host.
+- **Get from Version Control (`cloneSources`)**: Lists projects across configured accounts with HTTPS/SSH toggle and live filtering.
+- **Merge Requests & Inline Code Review**:
+  - List and filter MRs (state & scope) with unread count badge (`views.set-badge`) and item right-click context menu.
+  - Rich MR detail editor tab (`webTabs`) with discussions, comments, replies, resolve/unresolve, Draft/Ready toggle, Close/Reopen, Approve/Unapprove, and Merge options (Squash, Delete source branch, Merge when pipeline succeeds).
+  - Native **MR Changes** review tree (`change-review`) and inline diff review (`open_review_diff` / `open_review_diff_at` / `diff-review-action`) for reading, creating, replying to, and resolving line comments directly in the IDE diff viewer.
+  - Create MRs using remote paginated search (`pick_search`) for target branches, reviewers, assignees, and labels; check out MR branches; compare MR revisions in the native Compare tool window (`open_revision_comparison`).
+- **CI/CD Pipelines & Job Logs**:
+  - Expandable `Pipeline → Stage → Job` tree with current-branch filter.
+  - In-IDE job trace viewer (`open_content_tab` + `GitLab CI` Output channel) with Refresh / Retry / Cancel / Open in Browser actions.
+  - Run new pipelines, play manual jobs, retry/cancel pipelines or jobs, and watch running pipelines in the background (`events.schedule` + `tasks.begin-detached`) with completion notifications.
+- **Issues**: List, filter, inspect/comment/close/reopen in rich detail tabs, and create with description, labels, assignees, and milestone.
+- **Git Log, Branch & Status Bar Menus**:
+  - Right-click commits in Git Log (`git.log.context`) to open on GitLab, copy link, or view associated MRs.
+  - Right-click branches (`git.branch.context`) to create an MR or open the branch on GitLab.
+  - Status bar popup menu (`set_window_status_item_menu`) showing the current branch's MR and quick actions, auto-hidden outside GitLab repositories.
+- **Snippets, Links & Sharing**: Open/copy file & line links, create project or personal snippets with visibility choice, and share local repositories to GitLab.
 
-The personal access token is stored by the IDE. Requests send it as `PRIVATE-TOKEN: {{secret:token}}`. This plugin never reads the token. It needs the `api` and `read_user` scopes. **GitLab: Create Access Token** opens the token page on the configured server.
-
-The clone list and every API call use that server. A repository action (open, merge request, pipeline) also requires a Git remote whose host is that server.
-
-## Get from Version Control
-
-The GitLab entry is a [`cloneSources`](https://github.com/l0ng-ai/openidea/blob/main/plugins/README.md) page. It asks the plugin for projects you are a member of (`GET /api/v4/projects?membership=true`, up to 500). Clicking a project fills the dialog URL (HTTPS or SSH). Double-clicking asks the dialog to clone. Git runs only after you confirm the dialog.
-
-## Also included
-
-- Merge requests: list, create (including draft), check out (`refs/merge-requests/<iid>/head`), approve, merge. The status bar shows the open request for the current branch.
-- Pipelines and issues: list, open in the browser, create an issue.
-- Open the current file on GitLab, or copy that link. A selection becomes a `#Lstart-end` anchor. A caret is one line.
-- Create a private snippet from the selection, or from the caret line when nothing is selected.
-- Share project: create a project, add an `origin` remote (`gitlab` when `origin` is already taken), and push the current branch.
-
-`git` runs only with arguments this plugin builds: a remote name of letters, digits, `.`, `_` and `-`, and a numeric merge-request id. A remote URL from GitLab is refused if it has whitespace, a userinfo (`@`), or a different host.
-
-## Not ported
-
-These parts of the JetBrains GitLab plugins need a host this plugin API does not provide:
-
-| JetBrains feature | Why it is not here |
-| --- | --- |
-| GitLab Duo code suggestions, chat, and the agent platform (marketplace 22325, and the Duo half of 22857) | Duo is GitLab's own language service and agent runtime. OpenIDEA already has its assistant. A second streaming agent, with Duo's auth and tool protocol, is not a plugin command or a view. |
-| 1Password account integration | No 1Password host API. Use a personal access token. |
-| Inline review comments on a diff | No merge-request review gutter. Open the merge request in the browser. |
-| CI job logs and job traces inside the IDE | Pipelines are listed and open on GitLab. Streaming a job log would be a separate console, and the API can do it, but it is not this release. |
-| Wiki, milestones, releases, security dashboards, value stream, requirements | Those are GitLab web pages, not editor actions. |
-
-## Build
-
-```sh
-./build.sh
-```
-
-This copies `target/wasm32-wasip2/release/openidea_gitlab.wasm` to `dist/plugin.wasm`. The Rust SDK in `vendor/openidea-plugin` is OpenIDEA plugin API 1.24 (`253a0836afd90ef915b968f13eebc6f388255a14`).
-
-Tests that do not need a GitLab host:
+## Build & Test
 
 ```sh
 cargo test
+./build.sh
 ```
 
-Install the built package from Settings › Plugins, or point OpenIDEA at this directory once `dist/plugin.wasm` exists.
+`./build.sh` builds `target/wasm32-wasip2/release/openidea_gitlab.wasm` and copies it to `dist/plugin.wasm`.
+The vendored Rust SDK in `vendor/openidea-plugin` is OpenIDEA Plugin API 1.26.0.

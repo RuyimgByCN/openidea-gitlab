@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "properties": {
+    "query": {
+      "type": "string",
+      "description": "Search text for project issues."
+    }
+  },
+  "additionalProperties": false
+}

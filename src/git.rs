@@ -43,7 +43,8 @@ fn project(host: &str, path: &str, scheme: &str) -> Option<RemoteProject> {
 
 /// A branch or tag name that can be passed to git as one argument.
 pub fn safe_ref(name: &str) -> bool {
-    let ok = !name.is_empty()
+    
+    !name.is_empty()
         && !name.starts_with('-')
         && !name.starts_with('/')
         && !name.ends_with('/')
@@ -53,8 +54,63 @@ pub fn safe_ref(name: &str) -> bool {
         && !name.contains('\\')
         && name
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b'-'));
-    ok
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b'-'))
+}
+
+/// `web/group/sub/repo/-/commit/<sha>`
+pub fn commit_url(web: &str, project: &str, hash: &str) -> String {
+    format!("{web}/{project}/-/commit/{}", encode_component(hash))
+}
+
+/// `web/group/sub/repo/-/tree/<branch>`
+pub fn branch_url(web: &str, project: &str, branch: &str) -> String {
+    format!("{web}/{project}/-/tree/{}", encode_component(branch))
+}
+
+/// Parses a GitLab merge request web URL such as
+/// `https://gitlab.example.com/group/sub/repo/-/merge_requests/42` (ignoring fragments/query).
+pub fn parse_mr_url(url: &str) -> Option<(RemoteProject, u64)> {
+    let trimmed = url.trim().split(['#', '?']).next()?;
+    let (scheme, rest) = trimmed.split_once("://")?;
+    if scheme != "https" && scheme != "http" {
+        return None;
+    }
+    let (hostport, path) = rest.split_once('/')?;
+    let host = hostport.split(':').next()?.trim().to_ascii_lowercase();
+    if host.is_empty() || hostport.contains('@') || hostport.contains(' ') {
+        return None;
+    }
+    let (proj_path, mr_part) = path.split_once("/-/merge_requests/")?;
+    let iid_str = mr_part.split('/').next()?;
+    let iid = iid_str.parse::<u64>().ok()?;
+    let proj_path = proj_path.trim_matches('/');
+    if proj_path.is_empty() {
+        return None;
+    }
+    Some((
+        RemoteProject {
+            host,
+            project: proj_path.to_owned(),
+            web: format!("{scheme}://{hostport}"),
+        },
+        iid,
+    ))
+}
+
+/// Extracts an MR iid from common branch naming patterns (`mr-123`, `mr/123`, `merge-requests/123`).
+pub fn mr_iid_from_branch(branch: &str) -> Option<u64> {
+    let lower = branch.to_ascii_lowercase();
+    for prefix in ["mr-", "mr/", "merge-requests/", "refs/merge-requests/"] {
+        if let Some(rest) = lower.strip_prefix(prefix) {
+            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if let Ok(iid) = digits.parse::<u64>()
+                && iid > 0
+            {
+                return Some(iid);
+            }
+        }
+    }
+    None
 }
 
 /// `web/group/sub/repo/-/blob/rev/path#L3-L5`, or `/-/tree/` for a directory.
@@ -85,8 +141,8 @@ pub fn file_url(
             path
         )
     };
-    if !directory {
-        if let Some(start) = start_line {
+    if !directory
+        && let Some(start) = start_line {
             let end = end_line.unwrap_or(start).max(start);
             if end == start {
                 url.push_str(&format!("#L{start}"));
@@ -94,7 +150,6 @@ pub fn file_url(
                 url.push_str(&format!("#L{start}-{end}"));
             }
         }
-    }
     url
 }
 

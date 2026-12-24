@@ -61,6 +61,73 @@ impl From<ContentDiff> for FileDiff {
     }
 }
 
+/// A complete replacement of the discussions for one immutable diff.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffReview {
+    pub can_comment: bool,
+    pub threads: Vec<ReviewThread>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ReviewSide {
+    Left,
+    Right,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewThread {
+    pub id: String,
+    pub side: ReviewSide,
+    /// Zero-based, inclusive range in the original side's text.
+    pub start: u32,
+    pub end: u32,
+    pub resolved: bool,
+    pub can_reply: bool,
+    pub can_resolve: bool,
+    pub comments: Vec<ReviewComment>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewComment {
+    pub author: String,
+    pub body: String,
+    pub date: String,
+}
+
+/// Actions are scoped to the key and path supplied when the diff opened.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum DiffReviewAction {
+    /// Zero-based, inclusive range.
+    Comment {
+        side: ReviewSide,
+        start: u32,
+        end: u32,
+        body: String,
+    },
+    Reply {
+        thread: String,
+        body: String,
+    },
+    SetResolved {
+        thread: String,
+        resolved: bool,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffReviewEvent {
+    pub request_id: String,
+    pub key: String,
+    pub path: String,
+    pub action: DiffReviewAction,
+}
+
 /// ContentTabReply data exchanged with the IDE.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -214,10 +281,7 @@ pub enum Debugger {
     /// (`dotnet`, `node`, `python`, `go` or `native`) the run starts, optionally only one whose
     /// command line contains `command_contains`.
     #[serde(rename_all = "camelCase")]
-    AttachChild {
-        kind: String,
-        command_contains: Option<String>,
-    },
+    AttachChild { kind: String, command_contains: Option<String> },
 }
 
 /// A run configuration with an environment and a debugger (API 1.10).
@@ -272,8 +336,7 @@ pub trait LaunchConfigurations {
 /// Supplies complete project configurations with environment, debugger, and output mode (API 1.18);
 /// register with `execution_configurations` instead of `launch_configurations` or `run_configurations`.
 pub trait ExecutionConfigurations {
-    fn execution_configurations(&mut self, project_root: &str)
-    -> Vec<PluginExecutionConfiguration>;
+    fn execution_configurations(&mut self, project_root: &str) -> Vec<PluginExecutionConfiguration>;
 }
 /// Parses bounded test output batches; register with test_results.
 pub trait TestResults {
@@ -301,13 +364,13 @@ impl crate::Event {
     pub fn content_tab_action(&self) -> Option<ContentTabAction> {
         self.execution_event("content-tab-action")
     }
+    /// A comment, reply or resolution on a diff opened by this plugin (API 1.24).
+    pub fn diff_review_action(&self) -> Option<DiffReviewEvent> {
+        self.execution_event("diff-review-action")
+    }
     fn execution_event<T: serde::de::DeserializeOwned>(&self, expected: &str) -> Option<T> {
-        let Self::Other { kind, data } = self else {
-            return None;
-        };
-        (kind == expected)
-            .then(|| serde_json::from_str(data).ok())
-            .flatten()
+        let Self::Other { kind, data } = self else { return None };
+        (kind == expected).then(|| serde_json::from_str(data).ok()).flatten()
     }
 }
 
@@ -360,11 +423,7 @@ impl From<PluginRunTarget> for PluginRunTargetWithOverrides {
             commands: target
                 .commands
                 .into_iter()
-                .map(|(name, args)| PluginCommandOverride {
-                    name,
-                    args,
-                    workdir_args: None,
-                })
+                .map(|(name, args)| PluginCommandOverride { name, args, workdir_args: None })
                 .collect(),
         }
     }
@@ -412,12 +471,7 @@ pub trait RunAnything {
 /// Optional pre-launch validation; register with `run_target_validation`.
 pub trait RunTargetValidation {
     /// Refuse with a user-facing explanation, or allow with `Ok(())`.
-    fn validate(
-        &mut self,
-        project: &str,
-        target_id: &str,
-        launch: &RunTargetLaunch,
-    ) -> Result<(), String>;
+    fn validate(&mut self, project: &str, target_id: &str, launch: &RunTargetLaunch) -> Result<(), String>;
 }
 
 /// A completion for a field of one of the plugin's own run configurations (API 1.18).

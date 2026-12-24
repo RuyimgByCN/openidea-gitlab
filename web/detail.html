@@ -1,0 +1,462 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>GitLab Detail</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: var(--openidea-bg, #ffffff);
+        --bg-panel: var(--openidea-bg-panel, #f6f8fa);
+        --bg-input: var(--openidea-bg-input, #ffffff);
+        --bg-hover: var(--openidea-bg-hover, #eaeef2);
+        --fg: var(--openidea-fg, #1f2328);
+        --fg-strong: var(--openidea-fg-strong, #111418);
+        --fg-muted: var(--openidea-fg-muted, #656d76);
+        --border: var(--openidea-border, #d0d7de);
+        --accent: var(--openidea-accent, #2f6feb);
+        --success: #1a7f37;
+        --warning: #9a6700;
+        --danger: var(--openidea-danger, #cf222e);
+        --font: var(--openidea-font-ui, system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif);
+        --mono: var(--openidea-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+        --size: var(--openidea-font-size, 13px);
+      }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; margin: 0; }
+      body {
+        background: var(--bg);
+        color: var(--fg);
+        font: var(--size) / 1.5 var(--font);
+        overflow: auto;
+        padding: 16px 20px 64px;
+      }
+      .wrap { max-width: 920px; margin: 0 auto; }
+      .header { border-bottom: 1px solid var(--border); padding-bottom: 12px; margin-bottom: 14px; }
+      .title-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+      .iid { color: var(--fg-muted); font-family: var(--mono); font-weight: 600; }
+      h1 { margin: 0; font-size: 18px; color: var(--fg-strong); line-height: 1.3; }
+      .meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; color: var(--fg-muted); font-size: 12px; }
+      .pill {
+        display: inline-flex; align-items: center; gap: 4px;
+        padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border);
+        font-size: 11px; font-weight: 600;
+      }
+      .pill.opened, .pill.success { color: var(--success); border-color: var(--success); }
+      .pill.merged { color: var(--accent); border-color: var(--accent); }
+      .pill.closed, .pill.failed, .pill.conflict { color: var(--danger); border-color: var(--danger); }
+      .pill.running, .pill.draft, .pill.pending { color: var(--warning); border-color: var(--warning); }
+      .branch { font-family: var(--mono); background: var(--bg-panel); padding: 1px 6px; border-radius: 4px; border: 1px solid var(--border); color: var(--fg); }
+      .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+      button {
+        padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px;
+        background: var(--bg-panel); color: var(--fg); font: inherit; font-size: 12px; cursor: pointer;
+      }
+      button:hover { background: var(--bg-hover); }
+      button.primary { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+      button.danger { color: var(--danger); border-color: var(--danger); }
+      button.sm { padding: 2px 7px; font-size: 11px; }
+      button.active { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+      .section { margin-top: 16px; }
+      .section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+      .section h2 { font-size: 12px; color: var(--fg-muted); text-transform: uppercase; letter-spacing: 0.04em; margin: 0; }
+      .filters { display: flex; gap: 6px; align-items: center; }
+      .card {
+        background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px;
+        padding: 12px 14px; word-break: break-word;
+      }
+      .empty { color: var(--fg-muted); font-style: italic; }
+      .md p { margin: 0 0 8px; }
+      .md p:last-child { margin-bottom: 0; }
+      .md pre {
+        margin: 8px 0; padding: 8px 10px; background: var(--bg); border: 1px solid var(--border);
+        border-radius: 6px; overflow: auto; font-family: var(--mono); font-size: 12px;
+      }
+      .md code { font-family: var(--mono); background: var(--bg); padding: 1px 4px; border-radius: 4px; font-size: 12px; }
+      .md pre code { background: none; padding: 0; }
+      .md .mention { color: var(--accent); font-weight: 600; }
+      .md .task { display: flex; gap: 6px; align-items: baseline; margin: 3px 0; }
+      .thread { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 10px; overflow: hidden; }
+      .thread.resolved { opacity: 0.78; }
+      .thread-head {
+        display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between;
+        padding: 6px 12px; background: var(--bg-panel); border-bottom: 1px solid var(--border); font-size: 12px;
+      }
+      .thread-loc { font-family: var(--mono); color: var(--accent); cursor: pointer; background: none; border: 0; padding: 0; font-size: 12px; }
+      .thread-loc:hover { text-decoration: underline; background: none; }
+      .note { padding: 10px 12px; border-bottom: 1px solid var(--border); }
+      .note:last-child { border-bottom: 0; }
+      .note-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12px; color: var(--fg-muted); margin-bottom: 4px; }
+      .note-author { color: var(--fg-strong); font-weight: 600; }
+      .note-tools { margin-left: auto; display: flex; gap: 4px; }
+      .reply-row { display: flex; gap: 6px; padding: 8px 12px; background: var(--bg-panel); }
+      textarea, input[type="text"] {
+        width: 100%; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px;
+        background: var(--bg-input); color: var(--fg); font: inherit; resize: vertical;
+      }
+      .composer { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
+      .composer-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+      .commit-row {
+        display: flex; gap: 8px; align-items: center; padding: 6px 10px;
+        border-bottom: 1px solid var(--border); font-size: 12px;
+      }
+      .commit-row:last-child { border-bottom: 0; }
+      .commit-sha { font-family: var(--mono); color: var(--accent); }
+      .commit-author { color: var(--fg-muted); margin-left: auto; }
+      .pending-bar {
+        position: fixed; left: 0; right: 0; bottom: 0;
+        display: flex; align-items: center; justify-content: space-between; gap: 10px;
+        padding: 10px 20px; background: var(--bg-panel); border-top: 2px solid var(--warning);
+        font-size: 12px; font-weight: 600;
+      }
+      .error { color: var(--danger); padding: 10px 12px; border: 1px solid var(--danger); border-radius: 6px; margin-bottom: 12px; }
+      .loading { color: var(--fg-muted); padding: 24px 0; text-align: center; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap" id="app"><div class="loading">Loading…</div></div>
+    <script>
+      (() => {
+        "use strict";
+        const app = document.getElementById("app");
+        let state = {
+          loading: true,
+          error: null,
+          data: null,
+          labels: {},
+          filter: "all",
+          expandedResolved: {},
+          addToReview: false,
+        };
+
+        const label = (k, fallback) => (state.labels && state.labels[k]) || fallback;
+        const post = (msg) => {
+          try { window.openidea.postMessage(JSON.stringify(msg)); }
+          catch { app.replaceChildren(el("div", "error", "Open inside OpenIDEA.")); }
+        };
+        const el = (tag, cls, text) => {
+          const n = document.createElement(tag);
+          if (cls) n.className = cls;
+          if (text !== undefined) n.textContent = text;
+          return n;
+        };
+        const btn = (text, cls, onClick) => {
+          const b = el("button", cls || "", text);
+          b.type = "button";
+          b.addEventListener("click", onClick);
+          return b;
+        };
+
+        // Safe inline Markdown renderer (no raw innerHTML).
+        const renderInline = (container, text) => {
+          const pattern = /(`[^`]+`|\*\*[^*]+\*\*|~~[^~]+~~|https?:\/\/[^\s)<>]+|@[a-zA-Z0-9._-]+)/g;
+          let last = 0;
+          let m;
+          while ((m = pattern.exec(text)) !== null) {
+            if (m.index > last) container.append(text.slice(last, m.index));
+            const tok = m[0];
+            if (tok.startsWith("`")) {
+              container.append(el("code", "", tok.slice(1, -1)));
+            } else if (tok.startsWith("**")) {
+              container.append(el("strong", "", tok.slice(2, -2)));
+            } else if (tok.startsWith("~~")) {
+              container.append(el("del", "", tok.slice(2, -2)));
+            } else if (tok.startsWith("@")) {
+              container.append(el("span", "mention", tok));
+            } else if (tok.startsWith("http://") || tok.startsWith("https://")) {
+              const a = el("button", "thread-loc", tok);
+              a.type = "button";
+              a.addEventListener("click", () => post({ op: "open-url", url: tok }));
+              container.append(a);
+            }
+            last = m.index + tok.length;
+          }
+          if (last < text.length) container.append(text.slice(last));
+        };
+
+        const renderMarkdown = (text) => {
+          const box = el("div", "md");
+          const lines = (text || "").split("\n");
+          let inFence = false;
+          let fenceBuf = [];
+          for (const line of lines) {
+            if (line.trim().startsWith("```")) {
+              if (inFence) {
+                const pre = el("pre");
+                pre.append(el("code", "", fenceBuf.join("\n")));
+                box.append(pre);
+                fenceBuf = [];
+                inFence = false;
+              } else {
+                inFence = true;
+              }
+              continue;
+            }
+            if (inFence) {
+              fenceBuf.push(line);
+              continue;
+            }
+            const taskMatch = line.match(/^\s*[-*]\s+\[([ xX])\]\s+(.*)$/);
+            if (taskMatch) {
+              const row = el("div", "task");
+              row.append(el("span", "", taskMatch[1].toLowerCase() === "x" ? "☑" : "☐"));
+              const body = el("span");
+              renderInline(body, taskMatch[2]);
+              row.append(body);
+              box.append(row);
+              continue;
+            }
+            const p = el("p");
+            renderInline(p, line);
+            box.append(p);
+          }
+          if (inFence && fenceBuf.length) {
+            const pre = el("pre");
+            pre.append(el("code", "", fenceBuf.join("\n")));
+            box.append(pre);
+          }
+          return box;
+        };
+
+        const render = () => {
+          if (state.loading && !state.data) {
+            app.replaceChildren(el("div", "loading", label("loading", "Loading…")));
+            return;
+          }
+          const root = document.createDocumentFragment();
+          if (state.error) root.append(el("div", "error", state.error));
+          const d = state.data;
+          if (!d) { app.replaceChildren(root); return; }
+
+          const header = el("div", "header");
+          const titleRow = el("div", "title-row");
+          titleRow.append(el("span", "iid", d.kind === "mr" ? `!${d.iid}` : `#${d.iid}`));
+          titleRow.append(el("h1", "", d.title || ""));
+          header.append(titleRow);
+
+          const meta = el("div", "meta");
+          meta.append(el("span", `pill ${d.state || "opened"}`, d.state || "opened"));
+          if (d.draft) meta.append(el("span", "pill draft", label("draft", "Draft")));
+          if (d.has_conflicts) meta.append(el("span", "pill conflict", label("conflicts", "Conflicts")));
+          if (d.pipeline_status) meta.append(el("span", `pill ${d.pipeline_status}`, `CI: ${d.pipeline_status}`));
+          if (d.author) meta.append(el("span", "", `${label("by", "by")} ${d.author}`));
+          if (d.kind === "mr" && d.source) meta.append(el("span", "branch", `${d.source} → ${d.target}`));
+          for (const lb of d.labels || []) meta.append(el("span", "pill", lb));
+          if (d.assignees && d.assignees.length) meta.append(el("span", "", `${label("assignees", "Assignees")}: ${d.assignees.join(", ")}`));
+          if (d.reviewers && d.reviewers.length) meta.append(el("span", "", `${label("reviewers", "Reviewers")}: ${d.reviewers.join(", ")}`));
+          header.append(meta);
+
+          const actions = el("div", "actions");
+          if (d.kind === "mr") {
+            actions.append(btn(label("reviewChanges", "Review Changes"), "primary", () => post({ op: "review-changes", iid: d.iid })));
+            actions.append(btn(label("checkout", "Check Out"), "", () => post({ op: "checkout", iid: d.iid })));
+            actions.append(btn(label("worktree", "Open in Worktree"), "", () => post({ op: "checkout-worktree", iid: d.iid })));
+            if (d.state === "opened") {
+              actions.append(btn(label("approve", "Approve"), "", () => post({ op: "approve", iid: d.iid })));
+              actions.append(btn(label("unapprove", "Unapprove"), "", () => post({ op: "unapprove", iid: d.iid })));
+              actions.append(btn(label("merge", "Merge…"), "primary", () => post({ op: "merge", iid: d.iid })));
+              actions.append(btn(label("rebase", "Rebase"), "", () => post({ op: "rebase", iid: d.iid })));
+              actions.append(btn(d.draft ? label("markReady", "Mark Ready") : label("markDraft", "Mark Draft"), "", () => post({ op: "toggle-draft", iid: d.iid, draft: !d.draft })));
+              actions.append(btn(label("close", "Close"), "danger", () => post({ op: "set-state", kind: "mr", iid: d.iid, event: "close" })));
+            } else if (d.state === "closed") {
+              actions.append(btn(label("reopen", "Reopen"), "", () => post({ op: "set-state", kind: "mr", iid: d.iid, event: "reopen" })));
+            }
+          } else {
+            if (d.state === "opened") {
+              actions.append(btn(label("close", "Close Issue"), "danger", () => post({ op: "set-state", kind: "issue", iid: d.iid, event: "close" })));
+            } else {
+              actions.append(btn(label("reopen", "Reopen Issue"), "", () => post({ op: "set-state", kind: "issue", iid: d.iid, event: "reopen" })));
+            }
+          }
+          actions.append(btn(label("refresh", "Refresh"), "", () => { state.loading = true; post({ op: "refresh" }); }));
+          if (d.web_url) actions.append(btn(label("openBrowser", "Open in Browser"), "", () => post({ op: "open-url", url: d.web_url })));
+          header.append(actions);
+          root.append(header);
+
+          // Description
+          const descSec = el("div", "section");
+          descSec.append(el("h2", "", label("description", "Description")));
+          const descCard = el("div", "card");
+          if (d.description && d.description.trim()) {
+            descCard.append(renderMarkdown(d.description));
+          } else {
+            descCard.className = "card empty";
+            descCard.textContent = label("noDescription", "No description.");
+          }
+          descSec.append(descCard);
+          root.append(descSec);
+
+          // Commits (for MR)
+          if (d.kind === "mr" && Array.isArray(d.commits) && d.commits.length > 0) {
+            const cSec = el("div", "section");
+            cSec.append(el("h2", "", `${label("commits", "Commits")} (${d.commits.length})`));
+            const cCard = el("div", "card");
+            cCard.style.padding = "0";
+            for (const c of d.commits) {
+              const row = el("div", "commit-row");
+              const shaBtn = el("button", "thread-loc commit-sha", c.short_id || c.id.slice(0, 8));
+              shaBtn.type = "button";
+              shaBtn.addEventListener("click", () => c.web_url && post({ op: "open-url", url: c.web_url }));
+              row.append(shaBtn, el("span", "", c.title || ""), el("span", "commit-author", c.author_name || ""));
+              cCard.append(row);
+            }
+            cSec.append(cCard);
+            root.append(cSec);
+          }
+
+          // Discussions
+          const discSec = el("div", "section");
+          const allThreads = d.discussions || [];
+          const visibleThreads = state.filter === "unresolved"
+            ? allThreads.filter((t) => t.resolvable && !t.resolved)
+            : allThreads;
+          const discHead = el("div", "section-head");
+          discHead.append(el("h2", "", `${label("discussions", "Discussions")} (${visibleThreads.length}/${allThreads.length})`));
+          if (d.kind === "mr") {
+            const filters = el("div", "filters");
+            filters.append(btn(label("all", "All"), state.filter === "all" ? "sm active" : "sm", () => { state.filter = "all"; render(); }));
+            filters.append(btn(label("unresolved", "Unresolved"), state.filter === "unresolved" ? "sm active" : "sm", () => { state.filter = "unresolved"; render(); }));
+            discHead.append(filters);
+          }
+          discSec.append(discHead);
+
+          if (visibleThreads.length === 0) {
+            discSec.append(el("div", "card empty", label("noDiscussions", "No comments.")));
+          } else {
+            for (const thread of visibleThreads) {
+              const box = el("div", thread.resolved ? "thread resolved" : "thread");
+              const head = el("div", "thread-head");
+              if (thread.path) {
+                const locBtn = el("button", "thread-loc", thread.line ? `${thread.path}:${thread.line}` : thread.path);
+                locBtn.type = "button";
+                locBtn.addEventListener("click", () => post({ op: "open-diff", iid: d.iid, path: thread.path, line: thread.line || 1, side: thread.side || "right" }));
+                head.append(locBtn);
+              } else {
+                head.append(el("span", "", label("comment", "Comment")));
+              }
+              const headRight = el("div", "filters");
+              if (thread.resolved) {
+                const isOpen = Boolean(state.expandedResolved[thread.id]);
+                headRight.append(btn(isOpen ? label("hide", "Hide") : label("show", "Show resolved"), "sm", () => {
+                  state.expandedResolved[thread.id] = !isOpen;
+                  render();
+                }));
+              }
+              if (thread.resolvable) {
+                headRight.append(btn(thread.resolved ? label("unresolve", "Unresolve") : label("resolve", "Resolve"), "sm", () => post({ op: "resolve", iid: d.iid, discussionId: thread.id, resolved: !thread.resolved })));
+              }
+              head.append(headRight);
+              box.append(head);
+
+              const showNotes = !thread.resolved || Boolean(state.expandedResolved[thread.id]);
+              if (showNotes) {
+                for (const n of thread.notes || []) {
+                  const note = el("div", "note");
+                  const nm = el("div", "note-meta");
+                  nm.append(el("span", "note-author", n.author || "unknown"));
+                  nm.append(el("span", "", (n.created_at || "").slice(0, 16).replace("T", " ")));
+                  if (d.kind === "mr" && n.id) {
+                    const tools = el("span", "note-tools");
+                    tools.append(btn("👍", "sm", () => post({ op: "react", iid: d.iid, noteId: n.id, emoji: "thumbsup" })));
+                    tools.append(btn("👀", "sm", () => post({ op: "react", iid: d.iid, noteId: n.id, emoji: "eyes" })));
+                    if (n.has_suggestion && thread.path && thread.line) {
+                      tools.append(btn(label("applySuggestion", "Apply Locally"), "sm primary", () => post({ op: "apply-suggestion", iid: d.iid, path: thread.path, line: thread.line, body: n.body })));
+                    }
+                    tools.append(btn(label("edit", "Edit"), "sm", () => post({ op: "edit-note", iid: d.iid, noteId: n.id, body: n.body })));
+                    tools.append(btn(label("delete", "Delete"), "sm danger", () => post({ op: "delete-note", iid: d.iid, noteId: n.id })));
+                    nm.append(tools);
+                  }
+                  note.append(nm);
+                  note.append(renderMarkdown(n.body || ""));
+                  box.append(note);
+                }
+                if (d.kind === "mr" && thread.id && !thread.individual_note) {
+                  const replyRow = el("div", "reply-row");
+                  const input = document.createElement("input");
+                  input.type = "text";
+                  input.placeholder = label("replyPlaceholder", "Write a reply…");
+                  const sendBtn = btn(label("reply", "Reply"), "sm", () => {
+                    const text = input.value.trim();
+                    if (!text) return;
+                    input.value = "";
+                    post({ op: "reply", iid: d.iid, discussionId: thread.id, body: text });
+                  });
+                  replyRow.append(input, sendBtn);
+                  box.append(replyRow);
+                }
+              }
+              discSec.append(box);
+            }
+          }
+
+          // Composer
+          const composer = el("div", "composer");
+          const textarea = document.createElement("textarea");
+          textarea.rows = 3;
+          textarea.placeholder = label("commentPlaceholder", "Add a comment…");
+          const compActions = el("div", "composer-actions");
+          if (d.kind === "mr") {
+            const lbl = document.createElement("label");
+            const cb = document.createElement("input");
+            cb.type = "checkbox";
+            cb.checked = state.addToReview;
+            cb.addEventListener("change", () => { state.addToReview = cb.checked; });
+            lbl.append(cb, " ", label("addToReview", "Add to pending review (draft)"));
+            compActions.append(lbl);
+          } else {
+            compActions.append(el("span"));
+          }
+          compActions.append(btn(label("addComment", "Comment"), "primary", () => {
+            const text = textarea.value.trim();
+            if (!text) return;
+            textarea.value = "";
+            post({ op: state.addToReview && d.kind === "mr" ? "draft-comment" : "comment", kind: d.kind, iid: d.iid, body: text });
+          }));
+          composer.append(textarea, compActions);
+          discSec.append(composer);
+          root.append(discSec);
+
+          // Pending Review bottom bar
+          const pendingCount = Number(d.pending_count || 0);
+          if (d.kind === "mr" && pendingCount > 0) {
+            const bar = el("div", "pending-bar");
+            bar.append(el("span", "", `${label("pendingReview", "Pending review")}: ${pendingCount}`));
+            const barBtns = el("div", "filters");
+            barBtns.append(btn(label("submitReview", "Submit Review"), "primary sm", () => post({ op: "submit-review", iid: d.iid })));
+            barBtns.append(btn(label("discardReview", "Discard"), "danger sm", () => post({ op: "discard-review", iid: d.iid })));
+            bar.append(barBtns);
+            root.append(bar);
+          }
+
+          app.replaceChildren(root);
+        };
+
+        const onMessage = (raw) => {
+          let msg;
+          try { msg = JSON.parse(raw); } catch { return; }
+          if (!msg || typeof msg !== "object") return;
+          if (msg.labels) state.labels = msg.labels;
+          if (msg.op === "detail") {
+            state.loading = false;
+            state.error = null;
+            state.data = msg.data;
+            render();
+          } else if (msg.op === "error") {
+            state.loading = false;
+            state.error = msg.message || "Failed to load detail.";
+            render();
+          }
+        };
+
+        if (window.openidea && typeof window.openidea.onMessage === "function") {
+          window.openidea.onMessage(onMessage);
+          render();
+          post({ op: "load" });
+        } else {
+          app.replaceChildren(el("div", "error", "Open inside OpenIDEA."));
+        }
+      })();
+    </script>
+  </body>
+</html>

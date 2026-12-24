@@ -1,7 +1,6 @@
 use openidea_plugin::{
-    Debugger, Error, Event, EventKind, OutputMode, PluginExecutionConfiguration,
-    PluginLaunchConfiguration, PluginRunConfiguration, RunConfigDraft, RunStarted, host,
-    mock::MockHost,
+    Debugger, Error, Event, EventKind, OutputMode, PluginExecutionConfiguration, PluginLaunchConfiguration,
+    PluginRunConfiguration, RunConfigDraft, RunStarted, host, mock::MockHost,
 };
 
 #[test]
@@ -21,10 +20,7 @@ fn run_lifecycle_upsert_and_edit_dialog_work_in_mock() {
                 framework: None,
             },
             env: vec![],
-            debugger: Some(Debugger::AttachChild {
-                kind: "java".into(),
-                command_contains: Some("Bootstrap".into()),
-            }),
+            debugger: Some(Debugger::AttachChild { kind: "java".into(), command_contains: Some("Bootstrap".into()) }),
         },
         output_mode: OutputMode::Pipes,
     }]);
@@ -38,14 +34,7 @@ fn run_lifecycle_upsert_and_edit_dialog_work_in_mock() {
         kind: "run-started".into(),
         data: format!(r#"{{"id":"{run_id}","config":"tomcat","debug":true}}"#),
     };
-    assert_eq!(
-        ev.run_started(),
-        Some(RunStarted {
-            id: run_id,
-            config: "tomcat".into(),
-            debug: true
-        })
-    );
+    assert_eq!(ev.run_started(), Some(RunStarted { id: run_id, config: "tomcat".into(), debug: true }));
 
     let saved_id = host::upsert_run_configuration(&RunConfigDraft {
         id: None,
@@ -59,15 +48,9 @@ fn run_lifecycle_upsert_and_edit_dialog_work_in_mock() {
         allow_parallel: false,
     })
     .unwrap();
-    assert_eq!(
-        mock.saved_run_configs().get(&saved_id).unwrap().name,
-        "My App"
-    );
+    assert_eq!(mock.saved_run_configs().get(&saved_id).unwrap().name, "My App");
 
     host::open_edit_configurations(Some(&saved_id)).unwrap();
     host::open_edit_configurations(None).unwrap();
-    assert_eq!(
-        mock.opened_edit_configurations(),
-        vec![Some(saved_id), None]
-    );
+    assert_eq!(mock.opened_edit_configurations(), vec![Some(saved_id), None]);
 }

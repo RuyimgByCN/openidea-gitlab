@@ -22,12 +22,7 @@ pub struct Button {
 
 impl Button {
     pub fn new(id: &str, label: &str) -> Self {
-        Self {
-            id: id.into(),
-            label: label.into(),
-            icon: None,
-            enabled: true,
-        }
+        Self { id: id.into(), label: label.into(), icon: None, enabled: true }
     }
 
     pub fn icon(mut self, icon: &str) -> Self {
@@ -100,12 +95,7 @@ pub struct ListItem {
 
 impl ListItem {
     pub fn new(key: &str, label: &str) -> Self {
-        Self {
-            key: key.into(),
-            label: label.into(),
-            icon: None,
-            detail: None,
-        }
+        Self { key: key.into(), label: label.into(), icon: None, detail: None }
     }
 
     pub fn icon(mut self, icon: &str) -> Self {
@@ -138,20 +128,14 @@ pub enum FieldValue {
 impl FieldValue {
     /// A plain read-only value, carried by `other` kind `label` (API 1.3).
     pub fn label(text: &str) -> Self {
-        Self::Other {
-            kind: "label".into(),
-            data: format!("\"{}\"", crate::text::escape_json(text)),
-        }
+        Self::Other { kind: "label".into(), data: format!("\"{}\"", crate::text::escape_json(text)) }
     }
 
     /// Selectable text with no field-change events (API 1.3).
     pub fn readonly_text(text: &str, multiline: bool) -> Self {
         Self::Other {
             kind: "readonly-text".into(),
-            data: format!(
-                r#"{{"text":"{}","multiline":{multiline}}}"#,
-                crate::text::escape_json(text)
-            ),
+            data: format!(r#"{{"text":"{}","multiline":{multiline}}}"#, crate::text::escape_json(text)),
         }
     }
 }
@@ -165,11 +149,7 @@ pub struct Field {
 
 impl Field {
     pub fn new(key: &str, label: &str, value: FieldValue) -> Self {
-        Self {
-            key: key.into(),
-            label: label.into(),
-            value,
-        }
+        Self { key: key.into(), label: label.into(), value }
     }
 }
 
@@ -222,10 +202,7 @@ impl Body {
     pub fn sortable_table(table: &Table, sort: Option<TableSort>) -> Self {
         let mut data = String::from(r#"{"columns":"#);
         json_list(&mut data, table.columns.iter().map(String::as_str));
-        data.push_str(&format!(
-            ",\"totalRows\":{},\"firstRow\":{},\"rows\":[",
-            table.total_rows, table.first_row
-        ));
+        data.push_str(&format!(",\"totalRows\":{},\"firstRow\":{},\"rows\":[", table.total_rows, table.first_row));
         for (i, row) in table.rows.iter().enumerate() {
             if i > 0 {
                 data.push(',');
@@ -234,17 +211,11 @@ impl Body {
         }
         data.push_str(&format!("],\"editable\":{},\"sort\":", table.editable));
         match sort {
-            Some(s) => data.push_str(&format!(
-                r#"{{"column":{},"descending":{}}}"#,
-                s.column, s.descending
-            )),
+            Some(s) => data.push_str(&format!(r#"{{"column":{},"descending":{}}}"#, s.column, s.descending)),
             None => data.push_str("null"),
         }
         data.push('}');
-        Self::Other {
-            kind: "table".into(),
-            data,
-        }
+        Self::Other { kind: "table".into(), data }
     }
 }
 
@@ -257,11 +228,7 @@ pub struct View {
 
 impl View {
     pub fn new(body: Body) -> Self {
-        Self {
-            toolbar: Vec::new(),
-            body,
-            status: None,
-        }
+        Self { toolbar: Vec::new(), body, status: None }
     }
 
     pub fn message(text: &str) -> Self {
@@ -288,15 +255,8 @@ pub struct Viewport {
 
 impl Viewport {
     /// `first_row..end` clamped to `total`.
-    pub fn range(
-        viewport: Option<Viewport>,
-        total: u32,
-        default_rows: u32,
-    ) -> std::ops::Range<u32> {
-        let v = viewport.unwrap_or(Viewport {
-            first_row: 0,
-            rows: default_rows,
-        });
+    pub fn range(viewport: Option<Viewport>, total: u32, default_rows: u32) -> std::ops::Range<u32> {
+        let v = viewport.unwrap_or(Viewport { first_row: 0, rows: default_rows });
         let start = v.first_row.min(total);
         start..start.saturating_add(v.rows).min(total)
     }
@@ -339,12 +299,8 @@ impl ViewEvent {
     }
 
     fn table_row(&self, expected: &str) -> Option<u32> {
-        let Self::Other { kind, data } = self else {
-            return None;
-        };
-        (kind == expected)
-            .then(|| json_number(data, "row"))
-            .flatten()
+        let Self::Other { kind, data } = self else { return None };
+        (kind == expected).then(|| json_number(data, "row")).flatten()
     }
 
     /// The click on a sortable table's header ([`Body::sortable_table`]): the
@@ -353,16 +309,11 @@ impl ViewEvent {
     /// reverses). `None` for any other event, or one whose data this SDK
     /// doesn't read.
     pub fn sort(&self) -> Option<TableSort> {
-        let Self::Other { kind, data } = self else {
-            return None;
-        };
+        let Self::Other { kind, data } = self else { return None };
         if kind != "sort" {
             return None;
         }
-        Some(TableSort {
-            column: json_number(data, "column")?,
-            descending: json_bool(data, "descending")?,
-        })
+        Some(TableSort { column: json_number(data, "column")?, descending: json_bool(data, "descending")? })
     }
 
     /// The plugin dialog this event is for was closed (API 1.18): by its close button,
@@ -373,9 +324,7 @@ impl ViewEvent {
 
     /// A message posted from a specific plugin web tab instance (API 1.23).
     pub fn tab_message(&self) -> Option<TabMessage> {
-        let Self::Other { kind, data } = self else {
-            return None;
-        };
+        let Self::Other { kind, data } = self else { return None };
         if kind != "tab-message" {
             return None;
         }
@@ -384,9 +333,7 @@ impl ViewEvent {
 
     /// Visibility change for a plugin web tab instance (API 1.23).
     pub fn tab_visibility(&self) -> Option<TabVisibility> {
-        let Self::Other { kind, data } = self else {
-            return None;
-        };
+        let Self::Other { kind, data } = self else { return None };
         if kind != "tab-visibility" {
             return None;
         }
@@ -395,9 +342,7 @@ impl ViewEvent {
 
     /// Key of a plugin web tab that was closed (API 1.23).
     pub fn tab_closed(&self) -> Option<String> {
-        let Self::Other { kind, data } = self else {
-            return None;
-        };
+        let Self::Other { kind, data } = self else { return None };
         if kind != "tab-closed" {
             return None;
         }
@@ -405,9 +350,7 @@ impl ViewEvent {
         struct ClosedPayload {
             key: String,
         }
-        serde_json::from_str::<ClosedPayload>(data)
-            .ok()
-            .map(|p| p.key)
+        serde_json::from_str::<ClosedPayload>(data).ok().map(|p| p.key)
     }
 
     /// Builds a `tab-message` event for tests.
@@ -428,10 +371,7 @@ impl ViewEvent {
 
     /// Builds a `tab-closed` event for tests.
     pub fn from_tab_closed(key: impl Into<String>) -> Self {
-        Self::Other {
-            kind: "tab-closed".into(),
-            data: serde_json::json!({ "key": key.into() }).to_string(),
-        }
+        Self::Other { kind: "tab-closed".into(), data: serde_json::json!({ "key": key.into() }).to_string() }
     }
 }
 
@@ -478,11 +418,7 @@ pub struct WebTab {
 
 impl WebTab {
     /// Creates a focused web tab opened in the active editor group.
-    pub fn new(
-        tab_id: impl Into<String>,
-        key: impl Into<String>,
-        title: impl Into<String>,
-    ) -> Self {
+    pub fn new(tab_id: impl Into<String>, key: impl Into<String>, title: impl Into<String>) -> Self {
         Self {
             tab_id: tab_id.into(),
             key: key.into(),
@@ -567,12 +503,7 @@ fn json_list<'a>(out: &mut String, items: impl Iterator<Item = &'a str>) {
 
 /// Content of the plugin's declared views and custom editors.
 pub trait Views {
-    fn render(
-        &mut self,
-        view: &str,
-        viewport: Option<Viewport>,
-        ctx: &Invocation,
-    ) -> Result<View, Error>;
+    fn render(&mut self, view: &str, viewport: Option<Viewport>, ctx: &Invocation) -> Result<View, Error>;
 
     fn handle(&mut self, _view: &str, _event: ViewEvent, _ctx: &Invocation) -> Result<(), Error> {
         Ok(())
@@ -585,42 +516,19 @@ mod tests {
 
     #[test]
     fn readonly_fields_escape_text_without_changing_released_variants() {
-        assert_eq!(
-            FieldValue::label("a\"\n"),
-            FieldValue::Other {
-                kind: "label".into(),
-                data: r#""a\"\n""#.into()
-            }
-        );
+        assert_eq!(FieldValue::label("a\"\n"), FieldValue::Other { kind: "label".into(), data: r#""a\"\n""#.into() });
         assert_eq!(
             FieldValue::readonly_text("a\nβ", true),
-            FieldValue::Other {
-                kind: "readonly-text".into(),
-                data: r#"{"text":"a\nβ","multiline":true}"#.into()
-            }
+            FieldValue::Other { kind: "readonly-text".into(), data: r#"{"text":"a\nβ","multiline":true}"#.into() }
         );
     }
 
     #[test]
     fn table_row_events_only_decode_their_own_valid_payloads() {
-        let event = |kind: &str, data: &str| ViewEvent::Other {
-            kind: kind.into(),
-            data: data.into(),
-        };
-        assert_eq!(
-            event("table-select", r#"{"row":51}"#).table_select(),
-            Some(51)
-        );
-        assert_eq!(
-            event("table-activate", r#"{"row":0}"#).table_activate(),
-            Some(0)
-        );
-        for data in [
-            "{}",
-            r#"{"row":-1}"#,
-            r#"{"row":4294967296}"#,
-            r#"{"row":"1"}"#,
-        ] {
+        let event = |kind: &str, data: &str| ViewEvent::Other { kind: kind.into(), data: data.into() };
+        assert_eq!(event("table-select", r#"{"row":51}"#).table_select(), Some(51));
+        assert_eq!(event("table-activate", r#"{"row":0}"#).table_activate(), Some(0));
+        for data in ["{}", r#"{"row":-1}"#, r#"{"row":4294967296}"#, r#"{"row":"1"}"#] {
             assert_eq!(event("table-select", data).table_select(), None);
         }
         assert_eq!(event("select", r#"{"row":1}"#).table_select(), None);
@@ -634,22 +542,11 @@ mod tests {
         let table = Table {
             columns: vec!["ext".into(), "files".into()],
             total_rows: 2,
-            rows: vec![
-                vec!["rs".into(), "2".into()],
-                vec!["say \"hi\"".into(), "1".into()],
-            ],
+            rows: vec![vec!["rs".into(), "2".into()], vec!["say \"hi\"".into(), "1".into()]],
             ..Table::default()
         };
-        let body = Body::sortable_table(
-            &table,
-            Some(TableSort {
-                column: 1,
-                descending: true,
-            }),
-        );
-        let Body::Other { kind, data } = body else {
-            panic!("{body:?}")
-        };
+        let body = Body::sortable_table(&table, Some(TableSort { column: 1, descending: true }));
+        let Body::Other { kind, data } = body else { panic!("{body:?}") };
         assert_eq!(kind, "table");
         assert_eq!(
             data,
@@ -661,46 +558,21 @@ mod tests {
 
         // No sort yet: the headers are still clickable.
         let body = Body::sortable_table(&table, None);
-        let Body::Other { data, .. } = body else {
-            panic!("{body:?}")
-        };
+        let Body::Other { data, .. } = body else { panic!("{body:?}") };
         assert!(data.ends_with(r#""editable":false,"sort":null}"#), "{data}");
     }
 
     #[test]
     fn a_sort_click_decodes_from_the_other_event() {
-        let sort = |kind: &str, data: &str| {
-            ViewEvent::Other {
-                kind: kind.into(),
-                data: data.into(),
-            }
-            .sort()
-        };
-        assert_eq!(
-            sort("sort", r#"{"column":3,"descending":true}"#),
-            Some(TableSort {
-                column: 3,
-                descending: true
-            })
-        );
+        let sort = |kind: &str, data: &str| ViewEvent::Other { kind: kind.into(), data: data.into() }.sort();
+        assert_eq!(sort("sort", r#"{"column":3,"descending":true}"#), Some(TableSort { column: 3, descending: true }));
         assert_eq!(
             sort("sort", r#"{"descending":false,"column": 0 }"#),
-            Some(TableSort {
-                column: 0,
-                descending: false
-            })
+            Some(TableSort { column: 0, descending: false })
         );
-        assert_eq!(
-            sort("sort", r#"{"column":1}"#),
-            None,
-            "no direction: not a sort"
-        );
+        assert_eq!(sort("sort", r#"{"column":1}"#), None, "no direction: not a sort");
         assert_eq!(sort("sort", "{not json"), None);
-        assert_eq!(
-            sort("other-thing", r#"{"column":1,"descending":false}"#),
-            None,
-            "another kind"
-        );
+        assert_eq!(sort("other-thing", r#"{"column":1,"descending":false}"#), None, "another kind");
         assert_eq!(ViewEvent::Button("x".into()).sort(), None);
     }
 }

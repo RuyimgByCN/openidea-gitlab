@@ -3,11 +3,7 @@ use openidea_plugin::{Error, NewTask, RecordedSession, host, mock::MockHost};
 #[test]
 fn start_task_needs_agents_and_returns_a_task_id() {
     let mock = MockHost::install().with_capabilities(&[]);
-    let task = NewTask {
-        provider: "claude".into(),
-        prompt: "investigate this".into(),
-        fork: None,
-    };
+    let task = NewTask { provider: "claude".into(), prompt: "investigate this".into(), fork: None };
     assert!(matches!(host::start_agent_task(&task), Err(Error::Denied(c)) if c == "agents"));
     let mock = mock.with_capabilities(&["agents"]);
     let id = host::start_agent_task(&task).unwrap();

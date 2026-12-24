@@ -5,12 +5,10 @@ use wit_parser::WorldItem;
 
 #[test]
 fn diagnostics_registration_keeps_the_requested_interfaces() {
-    let path = std::env::var_os("OPENIDEA_DIAGNOSTICS_COMPONENT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../../crates/ide-plugin/tests/fixtures/diagnostics/dist/plugin.wasm")
-        });
+    let path = std::env::var_os("OPENIDEA_DIAGNOSTICS_COMPONENT").map(PathBuf::from).unwrap_or_else(|| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../crates/ide-plugin/tests/fixtures/diagnostics/dist/plugin.wasm")
+    });
     let wit_parser::decoding::DecodedWasm::Component(resolve, world) =
         wit_parser::decoding::decode(&std::fs::read(&path).unwrap()).unwrap()
     else {
@@ -20,22 +18,13 @@ fn diagnostics_registration_keeps_the_requested_interfaces() {
         .exports
         .values()
         .filter_map(|item| {
-            let WorldItem::Interface { id, .. } = item else {
-                return None;
-            };
+            let WorldItem::Interface { id, .. } = item else { return None };
             let interface = &resolve.interfaces[*id];
             let package = &resolve.packages[interface.package?];
-            (package.name.namespace == "openidea")
-                .then_some(interface.name.as_deref())
-                .flatten()
+            (package.name.namespace == "openidea").then_some(interface.name.as_deref()).flatten()
         })
         .collect();
-    let mut expected = BTreeSet::from([
-        "lifecycle",
-        "commands",
-        "event-handler",
-        "diagnostics-provider",
-    ]);
+    let mut expected = BTreeSet::from(["lifecycle", "commands", "event-handler", "diagnostics-provider"]);
     if std::env::var_os("OPENIDEA_DIAGNOSTICS_COMBINED").is_some() {
         expected.extend([
             "endpoints-provider",

@@ -1,0 +1,14 @@
+{
+  "type": "object",
+  "properties": {
+    "pipeline_id": {
+      "type": "integer",
+      "description": "Optional pipeline ID. Defaults to the latest pipeline on the current branch."
+    },
+    "job_name": {
+      "type": "string",
+      "description": "Optional job name to inspect. Defaults to the first failed job."
+    }
+  },
+  "additionalProperties": false
+}

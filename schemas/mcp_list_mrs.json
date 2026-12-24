@@ -1,0 +1,14 @@
+{
+  "type": "object",
+  "properties": {
+    "state": {
+      "type": "string",
+      "description": "Filter by state: opened, merged, closed, or all (default: opened)."
+    },
+    "query": {
+      "type": "string",
+      "description": "Optional search keyword."
+    }
+  },
+  "additionalProperties": false
+}

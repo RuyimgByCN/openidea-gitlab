@@ -19,13 +19,7 @@ impl LanguageFeatures for Features {
 impl Injections for Features {
     fn injections(&mut self, _: &Document) -> Vec<Injection> {
         vec![Injection {
-            range: Range {
-                start: Position::default(),
-                end: Position {
-                    line: 0,
-                    character: 2,
-                },
-            },
+            range: Range { start: Position::default(), end: Position { line: 0, character: 2 } },
             language: "sql".into(),
         }]
     }
@@ -38,27 +32,8 @@ fn optional_traits_use_the_unsaved_mock_snapshot_without_extra_capabilities() {
     let doc = host.provider_document().unwrap();
     assert_eq!(doc.version, 2);
     let mut provider = Features;
-    assert_eq!(
-        provider
-            .signature_help(&doc, Position::default())
-            .unwrap()
-            .signatures[0]
-            .label,
-        "😀 SELECT"
-    );
+    assert_eq!(provider.signature_help(&doc, Position::default()).unwrap().signatures[0].label, "😀 SELECT");
     assert_eq!(provider.injections(&doc)[0].range.end.character, 2);
     assert!(provider.document_links(&doc).is_empty());
-    assert!(
-        provider
-            .format(
-                &doc,
-                None,
-                FormatOptions {
-                    tab_size: 4,
-                    insert_spaces: true
-                }
-            )
-            .unwrap()
-            .is_empty()
-    );
+    assert!(provider.format(&doc, None, FormatOptions { tab_size: 4, insert_spaces: true }).unwrap().is_empty());
 }

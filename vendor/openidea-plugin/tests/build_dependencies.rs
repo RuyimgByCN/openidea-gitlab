@@ -1,15 +1,8 @@
 use openidea_plugin::{
-    ArtifactInfo, ArtifactKind, ArtifactOrigin, DependencyNode, DependencyStatus, Error, SdkInfo,
-    mock::MockHost,
+    ArtifactInfo, ArtifactKind, ArtifactOrigin, DependencyNode, DependencyStatus, Error, SdkInfo, mock::MockHost,
 };
 
-fn node(
-    group: &str,
-    artifact: &str,
-    version: &str,
-    scope: &str,
-    parent: Option<u32>,
-) -> DependencyNode {
+fn node(group: &str, artifact: &str, version: &str, scope: &str, parent: Option<u32>) -> DependencyNode {
     DependencyNode {
         group: group.into(),
         artifact: artifact.into(),
@@ -27,23 +20,11 @@ fn the_graph_of_one_module_or_all_behind_the_grant() {
     let lost = DependencyNode {
         status: DependencyStatus::OmittedForConflict,
         requested_version: Some("3.12.0".into()),
-        ..node(
-            "org.apache.commons",
-            "commons-lang3",
-            "3.14.0",
-            "compile",
-            Some(1),
-        )
+        ..node("org.apache.commons", "commons-lang3", "3.14.0", "compile", Some(1))
     };
     mock.set_build_dependencies(vec![
         node("com.example", "app", "1.0", "", None),
-        node(
-            "org.apache.commons",
-            "commons-text",
-            "1.11.0",
-            "compile",
-            Some(0),
-        ),
+        node("org.apache.commons", "commons-text", "1.11.0", "compile", Some(0)),
         lost.clone(),
         node("", ":web", "", "", None),
         node("org.yaml", "snakeyaml", "2.2", "runtimeClasspath", Some(3)),
@@ -57,22 +38,15 @@ fn the_graph_of_one_module_or_all_behind_the_grant() {
     assert_eq!(app.len(), 3);
     assert_eq!(app[2], lost);
     // Why is commons-lang3 here: up through commons-text to the module.
-    let why: Vec<_> = std::iter::successors(Some(2), |&i| app[i].parent.map(|p| p as usize))
-        .map(|i| &app[i].artifact)
-        .collect();
+    let why: Vec<_> =
+        std::iter::successors(Some(2), |&i| app[i].parent.map(|p| p as usize)).map(|i| &app[i].artifact).collect();
     assert_eq!(why, ["commons-lang3", "commons-text", "app"]);
     let web = p.build_dependencies(Some(":web")).unwrap();
     assert_eq!(
         web,
-        [
-            node("", ":web", "", "", None),
-            node("org.yaml", "snakeyaml", "2.2", "runtimeClasspath", Some(0))
-        ]
+        [node("", ":web", "", "", None), node("org.yaml", "snakeyaml", "2.2", "runtimeClasspath", Some(0))]
     );
-    assert!(matches!(
-        p.build_dependencies(Some("app")),
-        Err(Error::NotFound(_))
-    ));
+    assert!(matches!(p.build_dependencies(Some("app")), Err(Error::NotFound(_))));
 
     mock.set_restricted(true);
     assert!(matches!(p.build_dependencies(None), Err(Error::Denied(_))));

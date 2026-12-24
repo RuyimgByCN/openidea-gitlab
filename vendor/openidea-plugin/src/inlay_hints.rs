@@ -73,14 +73,8 @@ mod tests {
 
     #[test]
     fn a_hint_is_built_step_by_step() {
-        let at = Position {
-            line: 3,
-            character: 14,
-        };
-        let hint = InlayHint::new(at, "GET /orders")
-            .kind(InlayKind::Type)
-            .tooltip("orders.index")
-            .padding_left();
+        let at = Position { line: 3, character: 14 };
+        let hint = InlayHint::new(at, "GET /orders").kind(InlayKind::Type).tooltip("orders.index").padding_left();
         assert_eq!(hint.position, at);
         assert_eq!(hint.kind.as_str(), "type");
         assert_eq!(hint.tooltip.as_deref(), Some("orders.index"));

@@ -11,18 +11,10 @@ impl RenameProvider for RenameFixture {
         })
     }
 
-    fn rename(
-        &mut self,
-        doc: &Document,
-        at: Position,
-        new_name: &str,
-    ) -> Result<Vec<(String, Vec<TextEdit>)>, Error> {
+    fn rename(&mut self, doc: &Document, at: Position, new_name: &str) -> Result<Vec<(String, Vec<TextEdit>)>, Error> {
         Ok(vec![(
             doc.path.clone(),
-            vec![TextEdit {
-                range: Range::new(at, Position::new(at.line, at.character + 5)),
-                text: new_name.into(),
-            }],
+            vec![TextEdit { range: Range::new(at, Position::new(at.line, at.character + 5)), text: new_name.into() }],
         )])
     }
 }

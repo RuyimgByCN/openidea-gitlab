@@ -101,11 +101,7 @@ pub struct SemanticToken {
 
 impl SemanticToken {
     pub fn new(range: Range, kind: TokenKind) -> Self {
-        Self {
-            range,
-            kind,
-            modifiers: Vec::new(),
-        }
+        Self { range, kind, modifiers: Vec::new() }
     }
 
     pub fn modifier(mut self, modifier: TokenModifier) -> Self {
@@ -132,22 +128,10 @@ mod tests {
 
     #[test]
     fn a_token_collects_its_modifiers() {
-        let range = Range {
-            start: Position {
-                line: 1,
-                character: 2,
-            },
-            end: Position {
-                line: 1,
-                character: 6,
-            },
-        };
+        let range = Range { start: Position { line: 1, character: 2 }, end: Position { line: 1, character: 6 } };
         let token = SemanticToken::new(range, TokenKind::Method)
             .modifier(TokenModifier::Static)
             .modifier(TokenModifier::Deprecated);
-        assert_eq!(
-            token.modifiers,
-            [TokenModifier::Static, TokenModifier::Deprecated]
-        );
+        assert_eq!(token.modifiers, [TokenModifier::Static, TokenModifier::Deprecated]);
     }
 }

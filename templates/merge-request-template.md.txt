@@ -1,0 +1,12 @@
+## Summary
+
+<!-- Describe what this merge request changes and why. -->
+
+## Related Issues
+
+Closes #
+
+## Verification
+
+- [ ] Unit tests pass
+- [ ] Manual verification completed

@@ -124,11 +124,7 @@ impl Parser {
             return None;
         }
         Some(Event {
-            event: if event.is_empty() {
-                "message".into()
-            } else {
-                event
-            },
+            event: if event.is_empty() { "message".into() } else { event },
             data: std::mem::take(&mut self.data),
             id: self.id.clone(),
             retry,
@@ -146,12 +142,7 @@ pub struct EventStream {
 
 impl EventStream {
     pub(crate) fn new(stream: ResponseStream) -> Self {
-        Self {
-            stream,
-            parser: Parser::new(),
-            queued: VecDeque::new(),
-            done: false,
-        }
+        Self { stream, parser: Parser::new(), queued: VecDeque::new(), done: false }
     }
 
     /// The underlying response, for its status and headers.
@@ -199,21 +190,14 @@ mod tests {
         let mut p = Parser::new();
         assert!(p.push(b"\xef\xbb\xbfdata: a\r").is_empty());
         // The `\n` after a `\r` ending a push belongs to that line end.
-        let events =
-            p.push(b"\ndata:b\r\n\r\nevent: delta\nid: 7\ndata: {\"x\":1}\n\n: comment\n\n");
+        let events = p.push(b"\ndata:b\r\n\r\nevent: delta\nid: 7\ndata: {\"x\":1}\n\n: comment\n\n");
         assert_eq!(data(&events), ["a\nb", "{\"x\":1}"]);
         assert_eq!(events[0].event, "message");
-        assert_eq!(
-            (events[1].event.as_str(), events[1].id.as_deref()),
-            ("delta", Some("7"))
-        );
+        assert_eq!((events[1].event.as_str(), events[1].id.as_deref()), ("delta", Some("7")));
         let events = p.push(b"data: next\rretry: 5\r\r");
         assert_eq!(data(&events), ["next"]);
         // The id carries over; retry belongs to its event.
-        assert_eq!(
-            (events[0].id.as_deref(), events[0].retry),
-            (Some("7"), Some(5))
-        );
+        assert_eq!((events[0].id.as_deref(), events[0].retry), (Some("7"), Some(5)));
     }
 
     #[test]

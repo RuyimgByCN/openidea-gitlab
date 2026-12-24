@@ -1,0 +1,14 @@
+{
+  "type": "object",
+  "properties": {
+    "iid": {
+      "type": "integer",
+      "description": "Merge request IID. If omitted, uses the current branch's open MR."
+    },
+    "unresolved_only": {
+      "type": "boolean",
+      "description": "If true, only return unresolved review threads."
+    }
+  },
+  "additionalProperties": false
+}

@@ -9,9 +9,7 @@ pub fn offset(text: &str, pos: Position) -> Option<usize> {
     for _ in 0..pos.line {
         line_start += text[line_start..].find('\n')? + 1;
     }
-    let line_end = text[line_start..]
-        .find('\n')
-        .map_or(text.len(), |i| line_start + i);
+    let line_end = text[line_start..].find('\n').map_or(text.len(), |i| line_start + i);
     let mut units = 0u32;
     for (i, ch) in text[line_start..line_end].char_indices() {
         if units >= pos.character {
@@ -28,10 +26,7 @@ pub fn position(text: &str, at: usize) -> Position {
     let before = &text[..at];
     let line = before.matches('\n').count() as u32;
     let line_start = before.rfind('\n').map_or(0, |i| i + 1);
-    let character = text[line_start..at]
-        .chars()
-        .map(|c| c.len_utf16() as u32)
-        .sum();
+    let character = text[line_start..at].chars().map(|c| c.len_utf16() as u32).sum();
     Position { line, character }
 }
 
@@ -98,10 +93,7 @@ pub fn unescape_json(s: &str) -> String {
                 // A surrogate pair: `\ud83d\ude00`.
                 if (0xd800..0xdc00).contains(&code) {
                     let rest: String = chars.clone().take(6).collect();
-                    if let Some(low) = rest
-                        .strip_prefix("\\u")
-                        .and_then(|h| u32::from_str_radix(h, 16).ok())
-                    {
+                    if let Some(low) = rest.strip_prefix("\\u").and_then(|h| u32::from_str_radix(h, 16).ok()) {
                         chars.by_ref().nth(5);
                         code = 0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00);
                     }
@@ -126,11 +118,7 @@ mod tests {
             assert_eq!(offset(text, position(text, at)), Some(at), "{at}");
         }
         assert_eq!(position(text, 7), Position::new(1, 2));
-        assert_eq!(
-            offset(text, Position::new(0, 99)),
-            Some(2),
-            "clamped to the line"
-        );
+        assert_eq!(offset(text, Position::new(0, 99)), Some(2), "clamped to the line");
         assert_eq!(offset(text, Position::new(5, 0)), None);
         assert_eq!(position_utf16(text, 3), Some(Position::new(1, 0)));
         assert_eq!(position_utf16(text, 4), None, "inside a surrogate pair");

@@ -1,8 +1,6 @@
 use openidea_plugin::Position;
 use openidea_plugin::mock::MockHost;
-use openidea_plugin::providers::{
-    CompletionItem, CompletionKind, CompletionList, Document, Providers,
-};
+use openidea_plugin::providers::{CompletionItem, CompletionKind, CompletionList, Document, Providers};
 
 /// GORM-style dynamic finders: each step depends on what has been typed, so the list is incomplete.
 struct Finders;
@@ -14,10 +12,7 @@ impl Providers for Finders {
             .iter()
             .map(|p| CompletionItem::new(&format!("{typed}{p}"), CompletionKind::Method))
             .collect();
-        CompletionList {
-            items,
-            incomplete: true,
-        }
+        CompletionList { items, incomplete: true }
     }
 }
 
@@ -32,25 +27,14 @@ impl Providers for Keywords {
 #[test]
 fn completion_lists_carry_the_incomplete_flag_and_default_to_completion() {
     let mock = MockHost::install();
-    assert_eq!(
-        mock.completion_list(&mut Finders, Position::new(0, 0), None),
-        None,
-        "no editor"
-    );
+    assert_eq!(mock.completion_list(&mut Finders, Position::new(0, 0), None), None, "no editor");
     mock.open_editor("/p/Book.groovy", "groovy", "Book.findByTitleAnd", &[]);
-    let list = mock
-        .completion_list(&mut Finders, Position::new(0, 19), None)
-        .unwrap();
+    let list = mock.completion_list(&mut Finders, Position::new(0, 19), None).unwrap();
     assert!(list.incomplete);
     let labels: Vec<_> = list.items.iter().map(|i| i.label.as_str()).collect();
     assert_eq!(labels, ["findByTitleAndTitle", "findByTitleAndAuthor"]);
 
-    let list = mock
-        .completion_list(&mut Keywords, Position::new(0, 19), None)
-        .unwrap();
-    assert_eq!(
-        list,
-        CompletionList::from(vec![CompletionItem::new("where", CompletionKind::Keyword)])
-    );
+    let list = mock.completion_list(&mut Keywords, Position::new(0, 19), None).unwrap();
+    assert_eq!(list, CompletionList::from(vec![CompletionItem::new("where", CompletionKind::Keyword)]));
     assert!(!list.incomplete);
 }

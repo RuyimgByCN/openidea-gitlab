@@ -1,11 +1,6 @@
 use openidea_plugin::{host, mock::MockHost, *};
 
-fn exec_cfg(
-    id: &str,
-    test: bool,
-    debugger: Option<Debugger>,
-    output_mode: OutputMode,
-) -> PluginExecutionConfiguration {
+fn exec_cfg(id: &str, test: bool, debugger: Option<Debugger>, output_mode: OutputMode) -> PluginExecutionConfiguration {
     PluginExecutionConfiguration {
         launch: PluginLaunchConfiguration {
             config: PluginRunConfiguration {
@@ -27,14 +22,7 @@ fn exec_cfg(
 fn output_mode_precedence_and_disallowed_combinations() {
     let mock = MockHost::install();
     mock.set_execution_configurations(vec![
-        exec_cfg(
-            "pty-default",
-            false,
-            Some(Debugger::Launch {
-                language: "python".into(),
-            }),
-            OutputMode::Pty,
-        ),
+        exec_cfg("pty-default", false, Some(Debugger::Launch { language: "python".into() }), OutputMode::Pty),
         exec_cfg("pipes-default", false, None, OutputMode::Pipes),
         exec_cfg("test-pipes", true, None, OutputMode::Pipes),
     ]);
@@ -47,29 +35,20 @@ fn output_mode_precedence_and_disallowed_combinations() {
     let mock = mock.with_capabilities(&["process:runner"]);
 
     // Plugin default applies when invocation passes None.
-    let id1 =
-        host::start_run_with_options("pty-default", &["a".into()], &RunStartOptions::default())
-            .unwrap();
-    let id2 =
-        host::start_run_with_options("pipes-default", &[], &RunStartOptions::default()).unwrap();
+    let id1 = host::start_run_with_options("pty-default", &["a".into()], &RunStartOptions::default()).unwrap();
+    let id2 = host::start_run_with_options("pipes-default", &[], &RunStartOptions::default()).unwrap();
 
     // Per-invocation override wins over plugin default.
     let id3 = host::start_run_with_options(
         "pty-default",
         &[],
-        &RunStartOptions {
-            debug: false,
-            output_mode: Some(OutputMode::Pipes),
-        },
+        &RunStartOptions { debug: false, output_mode: Some(OutputMode::Pipes) },
     )
     .unwrap();
     let id4 = host::start_run_with_options(
         "pipes-default",
         &[],
-        &RunStartOptions {
-            debug: false,
-            output_mode: Some(OutputMode::Pty),
-        },
+        &RunStartOptions { debug: false, output_mode: Some(OutputMode::Pty) },
     )
     .unwrap();
 
@@ -78,28 +57,19 @@ fn output_mode_precedence_and_disallowed_combinations() {
     let id5 = host::start_run_with_options(
         "pty-default",
         &[],
-        &RunStartOptions {
-            debug: false,
-            output_mode: Some(OutputMode::Pty),
-        },
+        &RunStartOptions { debug: false, output_mode: Some(OutputMode::Pty) },
     )
     .unwrap();
     mock.set_user_run_output_override("pipes-default", Some(OutputMode::Pty));
     let id6 = host::start_run_with_options(
         "pipes-default",
         &[],
-        &RunStartOptions {
-            debug: false,
-            output_mode: Some(OutputMode::Pipes),
-        },
+        &RunStartOptions { debug: false, output_mode: Some(OutputMode::Pipes) },
     )
     .unwrap();
 
     assert_eq!(
-        mock.configuration_run_options()
-            .into_iter()
-            .map(|(id, _, _, _, mode)| (id, mode))
-            .collect::<Vec<_>>(),
+        mock.configuration_run_options().into_iter().map(|(id, _, _, _, mode)| (id, mode)).collect::<Vec<_>>(),
         vec![
             (id1, OutputMode::Pty),
             (id2, OutputMode::Pipes),
@@ -112,28 +82,15 @@ fn output_mode_precedence_and_disallowed_combinations() {
 
     // Debug with None forces pipes; explicit Pty with debug is rejected.
     mock.set_user_run_output_override("pty-default", None);
-    let debug_id = host::start_run_with_options(
-        "pty-default",
-        &[],
-        &RunStartOptions {
-            debug: true,
-            output_mode: None,
-        },
-    )
-    .unwrap();
+    let debug_id =
+        host::start_run_with_options("pty-default", &[], &RunStartOptions { debug: true, output_mode: None }).unwrap();
     assert_eq!(mock.configuration_run_options().last().unwrap().0, debug_id);
-    assert_eq!(
-        mock.configuration_run_options().last().unwrap().4,
-        OutputMode::Pipes
-    );
+    assert_eq!(mock.configuration_run_options().last().unwrap().4, OutputMode::Pipes);
     assert!(matches!(
         host::start_run_with_options(
             "pty-default",
             &[],
-            &RunStartOptions {
-                debug: true,
-                output_mode: Some(OutputMode::Pty)
-            }
+            &RunStartOptions { debug: true, output_mode: Some(OutputMode::Pty) }
         ),
         Err(Error::Invalid(_))
     ));
@@ -143,10 +100,7 @@ fn output_mode_precedence_and_disallowed_combinations() {
         host::start_run_with_options(
             "test-pipes",
             &[],
-            &RunStartOptions {
-                debug: false,
-                output_mode: Some(OutputMode::Pty)
-            }
+            &RunStartOptions { debug: false, output_mode: Some(OutputMode::Pty) }
         ),
         Err(Error::Invalid(_))
     ));
@@ -156,10 +110,7 @@ fn output_mode_precedence_and_disallowed_combinations() {
         host::start_run_with_options(
             "pipes-default",
             &[],
-            &RunStartOptions {
-                debug: false,
-                output_mode: Some(OutputMode::Pty)
-            }
+            &RunStartOptions { debug: false, output_mode: Some(OutputMode::Pty) }
         ),
         Err(Error::Invalid(_))
     ));
@@ -169,10 +120,7 @@ fn output_mode_precedence_and_disallowed_combinations() {
         host::start_run_with_options(
             "pipes-default",
             &[],
-            &RunStartOptions {
-                debug: false,
-                output_mode: Some(OutputMode::Pty)
-            }
+            &RunStartOptions { debug: false, output_mode: Some(OutputMode::Pty) }
         ),
         Err(Error::Invalid(_))
     ));

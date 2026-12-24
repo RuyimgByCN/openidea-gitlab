@@ -27,17 +27,11 @@ mod tests {
     fn the_mock_uses_unsaved_versioned_text_and_keeps_manual_problems() {
         let mock = MockHost::install();
         mock.open_editor("/project/a.txt", "text", "a", &[]);
-        host::publish_diagnostics(
-            "/project/a.txt",
-            &[Diagnostic::new(Range::default(), Severity::Info, "manual")],
-        )
-        .unwrap();
+        host::publish_diagnostics("/project/a.txt", &[Diagnostic::new(Range::default(), Severity::Info, "manual")])
+            .unwrap();
         mock.type_in_editor("😀");
         mock.refresh_diagnostics(&mut Provider);
-        assert_eq!(
-            mock.provider_diagnostics()["/project/a.txt"][0].message,
-            "text:2:a😀"
-        );
+        assert_eq!(mock.provider_diagnostics()["/project/a.txt"][0].message, "text:2:a😀");
         assert_eq!(mock.diagnostics()["/project/a.txt"][0].message, "manual");
     }
 
@@ -46,10 +40,7 @@ mod tests {
         let mock = MockHost::install().with_capabilities(&[]);
         mock.open_editor("/project/a.txt", "text", "unsaved", &[]);
         mock.refresh_diagnostics(&mut Provider);
-        assert_eq!(
-            mock.provider_diagnostics()["/project/a.txt"][0].message,
-            "text:1:unsaved"
-        );
+        assert_eq!(mock.provider_diagnostics()["/project/a.txt"][0].message, "text:1:unsaved");
         assert!(host::publish_diagnostics("/project/a.txt", &[]).is_err());
     }
 }

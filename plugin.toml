@@ -1,35 +1,71 @@
 id = "ruyimg.gitlab"
 name = "GitLab"
-version = "0.1.0"
-description = "GitLab.com and self-managed GitLab in OpenIDEA. Lists your projects in Get from Version Control, and creates, checks out, approves and merges merge requests. Also opens the current lines on GitLab, and lists pipelines and issues."
+version = "0.2.0"
+description = "GitLab.com and self-managed GitLab in OpenIDEA. Supports multi-instance accounts, Get from Version Control, merge request inline code review, rich MR/Issue detail tabs, CI/CD pipeline job logs & polling, and Git Log / Branch menus."
 authors = ["RuyimgByCN"]
 license = "Apache-2.0"
 categories = ["vcs"]
 icon = "icon.svg"
-engines.openidea = "^1.24"
+engines.openidea = "^1.26"
 wasm = "dist/plugin.wasm"
-activation = ["on-command:*", "on-view:merge-requests", "on-view:pipelines", "on-view:issues", "on-view:cloneSources/gitlab", "on-event:vcs-changed"]
+activation = [
+  "on-command:*",
+  "on-view:merge-requests",
+  "on-view:mr-changes",
+  "on-view:pipelines",
+  "on-view:issues",
+  "on-view:todos",
+  "on-view:cloneSources/gitlab",
+  "on-event:vcs-changed",
+  "on-event:settings-changed",
+  "on-event:diff-review-action",
+  "on-event:content-tab-action",
+  "on-event:file-opened",
+  "on-event:file-saved",
+]
 
 [capabilities]
-required = ["vcs.read", "project.read", "editor.read", "net:gitlab.com", "secrets"]
-optional = ["net:setting:server", "net.http:setting:server", "clipboard", "process:git", "events"]
+required = ["vcs.read", "project.read", "editor.read", "net:gitlab.com", "secrets", "storage"]
+optional = [
+  "net:setting:server",
+  "net.http:setting:server",
+  "net:setting:extraServer",
+  "net.http:setting:extraServer",
+  "clipboard",
+  "process:git",
+  "events",
+  "vcs.write",
+  "editor.write",
+  "project.write",
+]
 
 [capabilities.reasons]
-"net:gitlab.com" = "Loads gitlab.com projects, merge requests, pipelines and issues."
+"net:gitlab.com" = "Loads gitlab.com projects, merge requests, inline diffs, pipelines, CI lint, to-dos and issues."
 "net:setting:server" = "Calls the self-managed GitLab URL from Settings."
 "net.http:setting:server" = "Calls that server when its URL is plain HTTP."
+"net:setting:extraServer" = "Calls the optional second self-managed GitLab URL from Settings."
+"net.http:setting:extraServer" = "Calls that second server when its URL is plain HTTP."
 "secrets" = "Sends the personal access token on GitLab requests. The plugin never reads it."
-"clipboard" = "Copies the GitLab link for the current file."
-"process:git" = "Checks out a merge request branch and pushes a shared project."
-"events" = "Shows the current branch's merge request in the status bar."
-"vcs.read" = "Reads the current repository, branch and remotes."
-"project.read" = "Resolves the open file inside the Git repository."
+"storage" = "Remembers multi-instance server metadata, view filters, viewed marks, MR cache and clone protocol."
+"clipboard" = "Copies GitLab links for files, commits, merge requests, pipelines and issues."
+"process:git" = "Checks out MR branches/worktrees, stashes dirty changes, and pushes shared or unpushed branches."
+"events" = "Updates the status bar, auto-loads branch MR review mode, handles inline diff review, job logs, editor ref decorations, CI lint on save and pipeline polling."
+"vcs.read" = "Reads the current repository, branch, remotes, commit log and Git menu context."
+"vcs.write" = "Inserts GitLab issue references into the pending commit message."
+"project.read" = "Resolves the open file inside the Git repository and reads .gitlab-ci.yml / MR templates."
+"project.write" = "Applies GitLab MR code suggestions locally."
 "editor.read" = "Reads the selection for a snippet and for the GitLab line link."
+"editor.write" = "Inserts a chosen GitLab snippet at the editor caret."
 
 [[contributes.secrets]]
 name = "token"
 label = "GitLab personal access token"
 description = "A token with the api and read_user scopes. GitLab: Create Access Token opens the page."
+
+[[contributes.secretGroups]]
+name = "accounts"
+label = "GitLab instance tokens"
+description = "Per-server personal access tokens managed by GitLab: Manage Accounts."
 
 [contributes.settings]
 title = "GitLab"
@@ -41,12 +77,26 @@ label = "GitLab"
 icon = "icon.svg"
 web = "clone/index.html"
 
+[[contributes.webTabs]]
+id = "detail"
+title = "GitLab Detail"
+icon = "icon.svg"
+web = "web/detail.html"
+
 [[contributes.views]]
 id = "merge-requests"
 title = "GitLab"
 icon = "icon.svg"
 location = "left"
 group = "gitlab"
+
+[[contributes.views]]
+id = "mr-changes"
+title = "MR Changes"
+icon = "branch"
+location = "left"
+group = "gitlab"
+review = true
 
 [[contributes.views]]
 id = "pipelines"
@@ -60,6 +110,66 @@ title = "Issues"
 group = "gitlab"
 location = "left"
 
+[[contributes.views]]
+id = "todos"
+title = "To-Do List"
+group = "gitlab"
+location = "left"
+
+[[contributes.commitChecks]]
+id = "gitlab-ci-lint"
+title = "Lint .gitlab-ci.yml with GitLab"
+
+[[contributes.searchCategories]]
+id = "gitlab"
+title = "GitLab"
+
+[[contributes.mcpTools]]
+name = "list_merge_requests"
+description = "List or search GitLab merge requests in the current project."
+inputSchema = "schemas/mcp_list_mrs.json"
+readOnly = true
+destructive = false
+
+[[contributes.mcpTools]]
+name = "get_mr_review"
+description = "Fetch a GitLab merge request's changed files, diffs, and review discussions (optionally unresolved only)."
+inputSchema = "schemas/mcp_mr_review.json"
+readOnly = true
+destructive = false
+
+[[contributes.mcpTools]]
+name = "get_failed_job_log"
+description = "Fetch the log trace of a failed or named GitLab CI job on the current branch's latest pipeline."
+inputSchema = "schemas/mcp_failed_job_log.json"
+readOnly = true
+destructive = false
+
+[[contributes.mcpTools]]
+name = "search_issues"
+description = "Search open GitLab issues in the current project."
+inputSchema = "schemas/mcp_search_issues.json"
+readOnly = true
+destructive = false
+
+[[contributes.providers]]
+kinds = ["hover-actions"]
+languages = ["yaml"]
+
+[[contributes.fileTemplates]]
+id = "gitlab-ci"
+name = "GitLab CI (.gitlab-ci.yml)"
+fileName = ".gitlab-ci.yml"
+extension = "yml"
+path = "templates/gitlab-ci.yml.txt"
+variables = [{ name = "projectName", prompt = "Project name" }]
+
+[[contributes.fileTemplates]]
+id = "gitlab-mr-template"
+name = "GitLab Merge Request Template"
+extension = "md"
+path = "templates/merge-request-template.md.txt"
+
 [[contributes.commands]]
 id = "open-on-gitlab"
 title = "GitLab: Open on GitLab"
@@ -71,8 +181,48 @@ title = "GitLab: Copy Link"
 category = "GitLab"
 
 [[contributes.commands]]
+id = "open-commit-on-gitlab"
+title = "GitLab: Open Commit on GitLab"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "copy-commit-link"
+title = "GitLab: Copy Commit Link"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "show-commit-merge-requests"
+title = "GitLab: Show Associated Merge Requests"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "create-mr-for-branch"
+title = "GitLab: Create Merge Request for Branch"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "open-branch-on-gitlab"
+title = "GitLab: Open Branch on GitLab"
+category = "GitLab"
+
+[[contributes.commands]]
 id = "create-merge-request"
 title = "GitLab: Create Merge Request"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "open-merge-request-detail"
+title = "GitLab: Open Merge Request Detail"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "review-merge-request"
+title = "GitLab: Review Merge Request Changes"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "compare-merge-request"
+title = "GitLab: Compare Merge Request Revisions"
 category = "GitLab"
 
 [[contributes.commands]]
@@ -81,13 +231,198 @@ title = "GitLab: Check Out Merge Request"
 category = "GitLab"
 
 [[contributes.commands]]
+id = "checkout-mr-worktree"
+title = "GitLab: Check Out Merge Request in Worktree"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "open-mr-by-url"
+title = "GitLab: Open / Pin Merge Request by URL"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "select-remote"
+title = "GitLab: Select GitLab Remote for Project"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "next-unresolved-thread"
+title = "GitLab: Next Unresolved Review Thread"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "prev-unresolved-thread"
+title = "GitLab: Previous Unresolved Review Thread"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "toggle-pending-review"
+title = "GitLab: Toggle Pending Review Mode (Drafts)"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "submit-pending-review"
+title = "GitLab: Submit Pending Review"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "discard-pending-review"
+title = "GitLab: Discard Pending Review"
+category = "GitLab"
+
+[[contributes.commands]]
 id = "approve-merge-request"
 title = "GitLab: Approve Merge Request"
 category = "GitLab"
 
 [[contributes.commands]]
+id = "unapprove-merge-request"
+title = "GitLab: Unapprove Merge Request"
+category = "GitLab"
+
+[[contributes.commands]]
 id = "merge-merge-request"
 title = "GitLab: Merge Merge Request"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "rebase-merge-request"
+title = "GitLab: Rebase Merge Request"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "filter-merge-requests"
+title = "GitLab: Filter Merge Requests"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "open-item-in-browser"
+title = "Open in Browser"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "open-external-url"
+title = "Open on GitLab"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "copy-item-link"
+title = "Copy Link"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "view-job-log"
+title = "GitLab: View CI Job Log"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "view-latest-job-log"
+title = "GitLab: View Latest CI Job Log"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "open-job-artifacts"
+title = "GitLab: Browse Job Artifacts"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "lint-gitlab-ci"
+title = "GitLab: Lint .gitlab-ci.yml"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "show-merged-gitlab-ci"
+title = "GitLab: Show Merged .gitlab-ci.yml"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "insert-issue-in-commit"
+title = "GitLab: Reference Issue in Commit Message"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "mark-todo-done"
+title = "GitLab: Mark To-Do as Done"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "mark-all-todos-done"
+title = "GitLab: Mark All To-Dos as Done"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "browse-snippets"
+title = "GitLab: Browse & Insert Snippets"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "show-releases"
+title = "GitLab: Show Releases"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "create-release"
+title = "GitLab: Create Release"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "show-environments"
+title = "GitLab: Show Environments"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "oauth-login"
+title = "GitLab: Sign In with OAuth (Browser)"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "show-todos"
+title = "GitLab: Show To-Do List"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "retry-pipeline-or-job"
+title = "GitLab: Retry Pipeline / Job"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "cancel-pipeline-or-job"
+title = "GitLab: Cancel Pipeline / Job"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "play-job"
+title = "GitLab: Run Manual Job"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "run-pipeline"
+title = "GitLab: Run Pipeline"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "watch-pipeline"
+title = "GitLab: Watch Pipeline Status"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "toggle-pipeline-branch-filter"
+title = "GitLab: Toggle Current Branch Pipeline Filter"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "open-issue-detail"
+title = "GitLab: Open Issue Detail"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "create-issue"
+title = "GitLab: Create Issue"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "filter-issues"
+title = "GitLab: Filter Issues"
 category = "GitLab"
 
 [[contributes.commands]]
@@ -101,19 +436,41 @@ title = "GitLab: Share Project"
 category = "GitLab"
 
 [[contributes.commands]]
-id = "create-issue"
-title = "GitLab: Create Issue"
+id = "create-token"
+title = "GitLab: Create Access Token"
 category = "GitLab"
 
 [[contributes.commands]]
-id = "create-token"
-title = "GitLab: Create Access Token"
+id = "manage-accounts"
+title = "GitLab: Manage Accounts"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "open-settings"
+title = "GitLab: Open Settings"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "open-permissions"
+title = "GitLab: Open Permissions"
 category = "GitLab"
 
 [[contributes.commands]]
 id = "show-merge-requests"
 title = "GitLab: Show Merge Requests"
 category = "GitLab"
+
+[[contributes.commands]]
+id = "show-pipelines"
+title = "GitLab: Show Pipelines"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "show-issues"
+title = "GitLab: Show Issues"
+category = "GitLab"
+
+# ─── Editor, Project, OpenIn & Tools Menus ───────────────────────────────────
 
 [[contributes.menus]]
 menu = "openIn"
@@ -122,18 +479,22 @@ command = "open-on-gitlab"
 [[contributes.menus]]
 menu = "editor.context"
 command = "copy-link"
+submenu = "GitLab"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "create-snippet"
+submenu = "GitLab"
 
 [[contributes.menus]]
 menu = "projectView.context"
 command = "open-on-gitlab"
+submenu = "GitLab"
 
 [[contributes.menus]]
 menu = "projectView.context"
 command = "copy-link"
+submenu = "GitLab"
 
 [[contributes.menus]]
 menu = "tools"
@@ -143,6 +504,204 @@ command = "create-merge-request"
 menu = "tools"
 command = "share-project"
 
+[[contributes.menus]]
+menu = "tools"
+command = "manage-accounts"
+
+[[contributes.menus]]
+menu = "tools"
+command = "lint-gitlab-ci"
+
+[[contributes.menus]]
+menu = "tools"
+command = "browse-snippets"
+
+[[contributes.menus]]
+menu = "commit.message"
+command = "insert-issue-in-commit"
+
+# ─── Git Log & Branch Menus (API 1.21 / 1.26) ────────────────────────────────
+
+[[contributes.menus]]
+menu = "git.log.context"
+command = "open-commit-on-gitlab"
+submenu = "GitLab"
+
+[[contributes.menus]]
+menu = "git.log.context"
+command = "copy-commit-link"
+submenu = "GitLab"
+
+[[contributes.menus]]
+menu = "git.log.context"
+command = "show-commit-merge-requests"
+submenu = "GitLab"
+
+[[contributes.menus]]
+menu = "git.branch.context"
+command = "create-mr-for-branch"
+submenu = "GitLab"
+
+[[contributes.menus]]
+menu = "git.branch.context"
+command = "open-branch-on-gitlab"
+submenu = "GitLab"
+
+# ─── View Item Context Menus ─────────────────────────────────────────────────
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "merge-requests"
+command = "open-merge-request-detail"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "merge-requests"
+command = "review-merge-request"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "merge-requests"
+command = "compare-merge-request"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "merge-requests"
+command = "checkout-merge-request"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "merge-requests"
+command = "checkout-mr-worktree"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "merge-requests"
+command = "approve-merge-request"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "merge-requests"
+command = "unapprove-merge-request"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "merge-requests"
+command = "merge-merge-request"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "merge-requests"
+command = "rebase-merge-request"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "merge-requests"
+command = "open-item-in-browser"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "merge-requests"
+command = "copy-item-link"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "pipelines"
+command = "view-job-log"
+when = "viewItemKind == 'job'"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "pipelines"
+command = "play-job"
+when = "viewItemKind == 'job'"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "pipelines"
+command = "open-job-artifacts"
+when = "viewItemKind == 'job'"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "pipelines"
+command = "retry-pipeline-or-job"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "pipelines"
+command = "cancel-pipeline-or-job"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "pipelines"
+command = "watch-pipeline"
+when = "viewItemKind == 'pipe'"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "pipelines"
+command = "open-item-in-browser"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "pipelines"
+command = "copy-item-link"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "issues"
+command = "open-issue-detail"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "issues"
+command = "open-item-in-browser"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "issues"
+command = "copy-item-link"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "todos"
+command = "mark-todo-done"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "todos"
+command = "open-item-in-browser"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "todos"
+command = "copy-item-link"
+
+# ─── Keymaps ─────────────────────────────────────────────────────────────────
+
+[[contributes.keymaps]]
+command = "copy-link"
+key = "Ctrl+Alt+Shift+G"
+mac = "Meta+Alt+Shift+G"
+
+[[contributes.keymaps]]
+command = "show-merge-requests"
+key = "Ctrl+Alt+Shift+M"
+mac = "Meta+Alt+Shift+M"
+
+[[contributes.keymaps]]
+command = "next-unresolved-thread"
+key = "Alt+Down"
+mac = "Alt+Down"
+
+[[contributes.keymaps]]
+command = "prev-unresolved-thread"
+key = "Alt+Up"
+mac = "Alt+Up"
+
+# ─── Status Bar (API 1.14 menu + API 1.26 when) ──────────────────────────────
+
 [[contributes.statusBar]]
 id = "branch-mr"
 text = "GitLab"
@@ -150,3 +709,4 @@ tooltip = "The current branch's GitLab merge request"
 command = "show-merge-requests"
 align = "right"
 priority = 20
+when = "plugin.ruyimg.gitlab.isGitLabRepo"

@@ -1,0 +1,16 @@
+stages:
+  - build
+  - test
+
+variables:
+  CARGO_TERM_COLOR: always
+
+build:
+  stage: build
+  script:
+    - echo "Building {{projectName}}"
+
+test:
+  stage: test
+  script:
+    - echo "Testing {{projectName}}"

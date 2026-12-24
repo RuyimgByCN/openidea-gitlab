@@ -1,6 +1,4 @@
-use openidea_plugin::{
-    Decoration, Error, FileDecoration, Range, TextQuery, TextSearch, host, mock::MockHost,
-};
+use openidea_plugin::{Decoration, Error, FileDecoration, Range, TextQuery, TextSearch, host, mock::MockHost};
 
 #[test]
 fn command_permission_distinguishes_own_commands() {
@@ -10,16 +8,9 @@ fn command_permission_distinguishes_own_commands() {
     }
     mock.on_own_command("run", |_| Ok(Some("ok".into())));
     for id in ["test.action", "plugin.other.run", "plugin.mock.other.run"] {
-        assert!(
-            matches!(host::execute_command(id, None), Err(Error::Denied(c)) if c == "ide.commands")
-        );
+        assert!(matches!(host::execute_command(id, None), Err(Error::Denied(c)) if c == "ide.commands"));
     }
-    assert_eq!(
-        host::execute_command("plugin.mock.run", None)
-            .unwrap()
-            .as_deref(),
-        Some("ok")
-    );
+    assert_eq!(host::execute_command("plugin.mock.run", None).unwrap().as_deref(), Some("ok"));
     let _mock = mock.with_capabilities(&["ide.commands"]);
     assert!(host::execute_command("test.action", None).is_ok());
     assert!(host::execute_command("plugin.other.run", None).is_ok());
@@ -33,10 +24,7 @@ fn workbench_wrappers_enforce_grants_and_editor_ranges_need_no_grant() {
     let ctx = mock.invocation();
     let editor = ctx.editor().unwrap();
     editor
-        .set_selections(&[Range::new(
-            openidea_plugin::Position::new(0, 2),
-            openidea_plugin::Position::new(0, 4),
-        )])
+        .set_selections(&[Range::new(openidea_plugin::Position::new(0, 2), openidea_plugin::Position::new(0, 4))])
         .unwrap();
     editor.reveal(Range::default()).unwrap();
     assert_eq!(mock.revealed_ranges(), [Range::default()]);
@@ -74,34 +62,21 @@ fn decorations_replace_clear_validate_styles_badges_paths_and_limits() {
     assert!(mock.decorations().values().next().unwrap().is_empty());
     host::clear_decorations("test").unwrap();
     assert!(mock.decorations().is_empty());
-    let file = |badge: &str| FileDecoration {
-        badge: Some(badge.into()),
-        style: "added".into(),
-        tooltip: None,
-    };
+    let file = |badge: &str| FileDecoration { badge: Some(badge.into()), style: "added".into(), tooltip: None };
     assert!(host::set_file_decoration("a.txt", "test", &file("abc")).is_err());
     host::set_file_decoration("a.txt", "test", &file("😀a")).unwrap();
     host::clear_file_decorations("test").unwrap();
     assert!(mock.file_decorations().is_empty());
     host::set_file_decoration("a.txt", "notes", &file("A")).unwrap();
     host::set_file_note("a.txt", "notes", "entry point", Some("why")).unwrap();
-    assert!(
-        mock.file_decorations().is_empty(),
-        "a note replaces the set's annotation"
-    );
-    assert_eq!(
-        mock.file_notes().values().next(),
-        Some(&("entry point".to_string(), Some("why".to_string())))
-    );
+    assert!(mock.file_decorations().is_empty(), "a note replaces the set's annotation");
+    assert_eq!(mock.file_notes().values().next(), Some(&("entry point".to_string(), Some("why".to_string()))));
     assert!(host::set_file_note("a.txt", "notes", "two\nlines", None).is_err());
     assert!(host::set_file_note("a.txt", "notes", &"x".repeat(201), None).is_err());
     host::clear_file_decorations("notes").unwrap();
     assert!(mock.file_notes().is_empty());
     host::set_file_icon("a.txt", "icons", "helm-chart", Some("Helm Chart")).unwrap();
-    assert_eq!(
-        mock.file_icons().values().next(),
-        Some(&("helm-chart".to_string(), Some("Helm Chart".to_string())))
-    );
+    assert_eq!(mock.file_icons().values().next(), Some(&("helm-chart".to_string(), Some("Helm Chart".to_string()))));
     assert!(host::set_file_icon("a.txt", "icons", "Bad Icon", None).is_err());
     host::set_file_icons("icons", &[("b.yaml".into(), "kustomize".into())]).unwrap();
     assert_eq!(mock.file_icons().len(), 1);
@@ -123,20 +98,9 @@ fn search_limits_and_vcs_trust_are_modelled() {
     });
     let ctx = mock.invocation();
     let project = ctx.project().unwrap();
-    project
-        .search_text(
-            &TextQuery {
-                pattern: "needle".into(),
-                ..Default::default()
-            },
-            u32::MAX,
-        )
-        .unwrap();
+    project.search_text(&TextQuery { pattern: "needle".into(), ..Default::default() }, u32::MAX).unwrap();
     mock.set_vcs_reads(Vec::new(), "a.txt", Vec::new(), Some("patch".into()));
-    assert_eq!(
-        project.vcs_diff(None, None).unwrap().as_deref(),
-        Some("patch")
-    );
+    assert_eq!(project.vcs_diff(None, None).unwrap().as_deref(), Some("patch"));
     assert!(project.vcs_diff(None, Some("--output=x")).is_err());
     mock.set_restricted(true);
     assert!(project.vcs_log(None, 1).is_err());

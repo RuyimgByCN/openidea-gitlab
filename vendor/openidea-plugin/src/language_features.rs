@@ -178,16 +178,10 @@ pub mod wasm {
     use crate::injections_bindings::exports::openidea::plugin::injections as wi;
     use crate::language_features_bindings::exports::openidea::plugin::language_features as w;
     fn format_options_from(v: w::FormatOptions) -> FormatOptions {
-        FormatOptions {
-            tab_size: v.tab_size,
-            insert_spaces: v.insert_spaces,
-        }
+        FormatOptions { tab_size: v.tab_size, insert_spaces: v.insert_spaces }
     }
     fn parameter_to(v: Parameter) -> w::Parameter {
-        w::Parameter {
-            label: parameter_label_to(v.label),
-            documentation: v.documentation,
-        }
+        w::Parameter { label: parameter_label_to(v.label), documentation: v.documentation }
     }
     fn signature_to(v: Signature) -> w::Signature {
         w::Signature {
@@ -204,16 +198,10 @@ pub mod wasm {
         }
     }
     fn highlight_to(v: Highlight) -> w::Highlight {
-        w::Highlight {
-            range: crate::host::__range_to(v.range),
-            kind: v.kind,
-        }
+        w::Highlight { range: crate::host::__range_to(v.range), kind: v.kind }
     }
     fn document_link_to(v: DocumentLink) -> w::DocumentLink {
-        w::DocumentLink {
-            range: crate::host::__range_to(v.range),
-            target: v.target,
-        }
+        w::DocumentLink { range: crate::host::__range_to(v.range), target: v.target }
     }
     fn code_lens_to(v: CodeLens) -> w::CodeLens {
         w::CodeLens {
@@ -224,11 +212,7 @@ pub mod wasm {
         }
     }
     fn fold_range_to(v: FoldRange) -> w::FoldRange {
-        w::FoldRange {
-            start_line: v.start_line,
-            end_line: v.end_line,
-            kind: v.kind,
-        }
+        w::FoldRange { start_line: v.start_line, end_line: v.end_line, kind: v.kind }
     }
     fn color_info_to(v: ColorInfo) -> w::ColorInfo {
         w::ColorInfo {
@@ -259,13 +243,7 @@ pub mod wasm {
         }
     }
     fn gutter_action_to(v: GutterAction) -> w::GutterAction {
-        w::GutterAction {
-            line: v.line,
-            icon: v.icon,
-            tooltip: v.tooltip,
-            command: v.command,
-            argument: v.argument,
-        }
+        w::GutterAction { line: v.line, icon: v.icon, tooltip: v.tooltip, command: v.command, argument: v.argument }
     }
     fn parameter_label_to(v: ParameterLabel) -> w::ParameterLabel {
         match v {
@@ -278,27 +256,15 @@ pub mod wasm {
         range: Option<b::Range>,
         options: w::FormatOptions,
     ) -> Result<Vec<b::TextEdit>, b::Error> {
-        let doc = Document {
-            path: d.path,
-            language: d.language,
-            version: d.version,
-            text: d.text,
-        };
+        let doc = Document { path: d.path, language: d.language, version: d.version, text: d.text };
         let result = crate::__rt::with::<T, _>(|p| {
-            p.format(
-                &doc,
-                range.map(crate::host::__range_from),
-                format_options_from(options),
-            )
+            p.format(&doc, range.map(crate::host::__range_from), format_options_from(options))
         });
         result
             .map(|result| {
                 result
                     .into_iter()
-                    .map(|v| b::TextEdit {
-                        range: crate::host::__range_to(v.range),
-                        text: v.text,
-                    })
+                    .map(|v| b::TextEdit { range: crate::host::__range_to(v.range), text: v.text })
                     .collect()
             })
             .map_err(|e| match e {
@@ -314,65 +280,28 @@ pub mod wasm {
         d: w::Document,
         at: b::Position,
     ) -> Option<w::SignatureHelpResult> {
-        let doc = Document {
-            path: d.path,
-            language: d.language,
-            version: d.version,
-            text: d.text,
-        };
-        let result = crate::__rt::with::<T, _>(|p| {
-            p.signature_help(
-                &doc,
-                Position {
-                    line: at.line,
-                    character: at.character,
-                },
-            )
-        });
+        let doc = Document { path: d.path, language: d.language, version: d.version, text: d.text };
+        let result =
+            crate::__rt::with::<T, _>(|p| p.signature_help(&doc, Position { line: at.line, character: at.character }));
         result.map(signature_help_to)
     }
     pub fn document_highlights<T: crate::Plugin + LanguageFeatures + Default>(
         d: w::Document,
         at: b::Position,
     ) -> Vec<w::Highlight> {
-        let doc = Document {
-            path: d.path,
-            language: d.language,
-            version: d.version,
-            text: d.text,
-        };
+        let doc = Document { path: d.path, language: d.language, version: d.version, text: d.text };
         let result = crate::__rt::with::<T, _>(|p| {
-            p.document_highlights(
-                &doc,
-                Position {
-                    line: at.line,
-                    character: at.character,
-                },
-            )
+            p.document_highlights(&doc, Position { line: at.line, character: at.character })
         });
         result.into_iter().map(highlight_to).collect()
     }
-    pub fn document_links<T: crate::Plugin + LanguageFeatures + Default>(
-        d: w::Document,
-    ) -> Vec<w::DocumentLink> {
-        let doc = Document {
-            path: d.path,
-            language: d.language,
-            version: d.version,
-            text: d.text,
-        };
+    pub fn document_links<T: crate::Plugin + LanguageFeatures + Default>(d: w::Document) -> Vec<w::DocumentLink> {
+        let doc = Document { path: d.path, language: d.language, version: d.version, text: d.text };
         let result = crate::__rt::with::<T, _>(|p| p.document_links(&doc));
         result.into_iter().map(document_link_to).collect()
     }
-    pub fn code_lenses<T: crate::Plugin + LanguageFeatures + Default>(
-        d: w::Document,
-    ) -> Vec<w::CodeLens> {
-        let doc = Document {
-            path: d.path,
-            language: d.language,
-            version: d.version,
-            text: d.text,
-        };
+    pub fn code_lenses<T: crate::Plugin + LanguageFeatures + Default>(d: w::Document) -> Vec<w::CodeLens> {
+        let doc = Document { path: d.path, language: d.language, version: d.version, text: d.text };
         let result = crate::__rt::with::<T, _>(|p| p.code_lenses(&doc));
         result.into_iter().map(code_lens_to).collect()
     }
@@ -380,44 +309,19 @@ pub mod wasm {
         d: w::Document,
         at: b::Position,
     ) -> Vec<b::Range> {
-        let doc = Document {
-            path: d.path,
-            language: d.language,
-            version: d.version,
-            text: d.text,
-        };
+        let doc = Document { path: d.path, language: d.language, version: d.version, text: d.text };
         let result = crate::__rt::with::<T, _>(|p| {
-            p.selection_ranges(
-                &doc,
-                Position {
-                    line: at.line,
-                    character: at.character,
-                },
-            )
+            p.selection_ranges(&doc, Position { line: at.line, character: at.character })
         });
         result.into_iter().map(crate::host::__range_to).collect()
     }
-    pub fn folding<T: crate::Plugin + LanguageFeatures + Default>(
-        d: w::Document,
-    ) -> Vec<w::FoldRange> {
-        let doc = Document {
-            path: d.path,
-            language: d.language,
-            version: d.version,
-            text: d.text,
-        };
+    pub fn folding<T: crate::Plugin + LanguageFeatures + Default>(d: w::Document) -> Vec<w::FoldRange> {
+        let doc = Document { path: d.path, language: d.language, version: d.version, text: d.text };
         let result = crate::__rt::with::<T, _>(|p| p.folding(&doc));
         result.into_iter().map(fold_range_to).collect()
     }
-    pub fn colors<T: crate::Plugin + LanguageFeatures + Default>(
-        d: w::Document,
-    ) -> Vec<w::ColorInfo> {
-        let doc = Document {
-            path: d.path,
-            language: d.language,
-            version: d.version,
-            text: d.text,
-        };
+    pub fn colors<T: crate::Plugin + LanguageFeatures + Default>(d: w::Document) -> Vec<w::ColorInfo> {
+        let doc = Document { path: d.path, language: d.language, version: d.version, text: d.text };
         let result = crate::__rt::with::<T, _>(|p| p.colors(&doc));
         result.into_iter().map(color_info_to).collect()
     }
@@ -425,25 +329,12 @@ pub mod wasm {
         d: w::Document,
         color: w::ColorInfo,
     ) -> Vec<String> {
-        let doc = Document {
-            path: d.path,
-            language: d.language,
-            version: d.version,
-            text: d.text,
-        };
-        let result =
-            crate::__rt::with::<T, _>(|p| p.color_presentations(&doc, color_info_from(color)));
+        let doc = Document { path: d.path, language: d.language, version: d.version, text: d.text };
+        let result = crate::__rt::with::<T, _>(|p| p.color_presentations(&doc, color_info_from(color)));
         result.into_iter().collect()
     }
-    pub fn document_symbols<T: crate::Plugin + LanguageFeatures + Default>(
-        d: w::Document,
-    ) -> Vec<w::DocumentSymbol> {
-        let doc = Document {
-            path: d.path,
-            language: d.language,
-            version: d.version,
-            text: d.text,
-        };
+    pub fn document_symbols<T: crate::Plugin + LanguageFeatures + Default>(d: w::Document) -> Vec<w::DocumentSymbol> {
+        let doc = Document { path: d.path, language: d.language, version: d.version, text: d.text };
         let result = crate::__rt::with::<T, _>(|p| p.document_symbols(&doc));
         result.into_iter().map(document_symbol_to).collect()
     }
@@ -451,83 +342,30 @@ pub mod wasm {
         d: w::Document,
         at: b::Position,
     ) -> Vec<b::Location> {
-        let doc = Document {
-            path: d.path,
-            language: d.language,
-            version: d.version,
-            text: d.text,
-        };
-        let result = crate::__rt::with::<T, _>(|p| {
-            p.implementation(
-                &doc,
-                Position {
-                    line: at.line,
-                    character: at.character,
-                },
-            )
-        });
-        result
-            .into_iter()
-            .map(|v| b::Location {
-                path: v.path,
-                range: crate::host::__range_to(v.range),
-            })
-            .collect()
+        let doc = Document { path: d.path, language: d.language, version: d.version, text: d.text };
+        let result =
+            crate::__rt::with::<T, _>(|p| p.implementation(&doc, Position { line: at.line, character: at.character }));
+        result.into_iter().map(|v| b::Location { path: v.path, range: crate::host::__range_to(v.range) }).collect()
     }
     pub fn type_definition<T: crate::Plugin + LanguageFeatures + Default>(
         d: w::Document,
         at: b::Position,
     ) -> Vec<b::Location> {
-        let doc = Document {
-            path: d.path,
-            language: d.language,
-            version: d.version,
-            text: d.text,
-        };
-        let result = crate::__rt::with::<T, _>(|p| {
-            p.type_definition(
-                &doc,
-                Position {
-                    line: at.line,
-                    character: at.character,
-                },
-            )
-        });
-        result
-            .into_iter()
-            .map(|v| b::Location {
-                path: v.path,
-                range: crate::host::__range_to(v.range),
-            })
-            .collect()
+        let doc = Document { path: d.path, language: d.language, version: d.version, text: d.text };
+        let result =
+            crate::__rt::with::<T, _>(|p| p.type_definition(&doc, Position { line: at.line, character: at.character }));
+        result.into_iter().map(|v| b::Location { path: v.path, range: crate::host::__range_to(v.range) }).collect()
     }
-    pub fn gutter_actions<T: crate::Plugin + LanguageFeatures + Default>(
-        d: w::Document,
-    ) -> Vec<w::GutterAction> {
-        let doc = Document {
-            path: d.path,
-            language: d.language,
-            version: d.version,
-            text: d.text,
-        };
+    pub fn gutter_actions<T: crate::Plugin + LanguageFeatures + Default>(d: w::Document) -> Vec<w::GutterAction> {
+        let doc = Document { path: d.path, language: d.language, version: d.version, text: d.text };
         let result = crate::__rt::with::<T, _>(|p| p.gutter_actions(&doc));
         result.into_iter().map(gutter_action_to).collect()
     }
-    pub fn injections<T: crate::Plugin + Injections + Default>(
-        d: wi::Document,
-    ) -> Vec<wi::Injection> {
-        let doc = Document {
-            path: d.path,
-            language: d.language,
-            version: d.version,
-            text: d.text,
-        };
+    pub fn injections<T: crate::Plugin + Injections + Default>(d: wi::Document) -> Vec<wi::Injection> {
+        let doc = Document { path: d.path, language: d.language, version: d.version, text: d.text };
         crate::__rt::with::<T, _>(|p| p.injections(&doc))
             .into_iter()
-            .map(|i| wi::Injection {
-                range: crate::host::__range_to(i.range),
-                language: i.language,
-            })
+            .map(|i| wi::Injection { range: crate::host::__range_to(i.range), language: i.language })
             .collect()
     }
 }

@@ -315,14 +315,15 @@
           byId("hint").textContent = label("hint", "Click a project to fill in its clone URL.");
           byId("count").textContent = `${repos.length} / ${state.repos.length}`;
         };
-        const setProtocol = (protocol) => {
+        const setProtocol = (protocol, save) => {
           state.protocol = protocol;
           byId("https").setAttribute("aria-pressed", String(protocol === "https"));
           byId("ssh").setAttribute("aria-pressed", String(protocol === "ssh"));
+          if (save) post({ op: "set-protocol", protocol });
           render();
         };
-        byId("https").addEventListener("click", () => setProtocol("https"));
-        byId("ssh").addEventListener("click", () => setProtocol("ssh"));
+        byId("https").addEventListener("click", () => setProtocol("https", true));
+        byId("ssh").addEventListener("click", () => setProtocol("ssh", true));
         byId("refresh").addEventListener("click", () => {
           state.loading = true;
           state.error = null;
@@ -347,6 +348,11 @@
             state.truncated = message.truncated === true;
             state.loading = false;
             state.error = null;
+            if (message.protocol === "ssh" || message.protocol === "https") {
+              state.protocol = message.protocol;
+              byId("https").setAttribute("aria-pressed", String(state.protocol === "https"));
+              byId("ssh").setAttribute("aria-pressed", String(state.protocol === "ssh"));
+            }
             if (typeof message.lang === "string" && message.lang) document.documentElement.lang = message.lang;
           } else if (message.op === "error") {
             if (message.labels && typeof message.labels === "object") state.labels = message.labels;

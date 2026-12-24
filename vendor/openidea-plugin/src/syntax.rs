@@ -198,11 +198,7 @@ pub fn bracket_folds(text: &str, open: u8, close: u8, skip: &[Range<usize>]) -> 
             && let Some(start) = stack.pop()
             && line > start
         {
-            folds.push(Fold {
-                start_line: start,
-                end_line: line,
-                kind: FoldKind::Region,
-            });
+            folds.push(Fold { start_line: start, end_line: line, kind: FoldKind::Region });
         }
     }
     folds
@@ -220,16 +216,8 @@ mod tests {
         assert_eq!(
             folds,
             [
-                Fold {
-                    start_line: 2,
-                    end_line: 3,
-                    kind: FoldKind::Region
-                },
-                Fold {
-                    start_line: 0,
-                    end_line: 4,
-                    kind: FoldKind::Region
-                },
+                Fold { start_line: 2, end_line: 3, kind: FoldKind::Region },
+                Fold { start_line: 0, end_line: 4, kind: FoldKind::Region },
             ]
         );
     }

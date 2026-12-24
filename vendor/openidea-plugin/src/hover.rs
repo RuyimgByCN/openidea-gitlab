@@ -10,10 +10,7 @@ pub struct Hover {
 
 impl Hover {
     pub fn new(markdown: impl Into<String>) -> Self {
-        Self {
-            markdown: markdown.into(),
-            range: None,
-        }
+        Self { markdown: markdown.into(), range: None }
     }
 
     pub fn range(mut self, range: Range) -> Self {
@@ -32,16 +29,7 @@ mod tests {
 
     #[test]
     fn a_hover_can_name_the_range_it_describes() {
-        let range = Range {
-            start: Position {
-                line: 2,
-                character: 4,
-            },
-            end: Position {
-                line: 2,
-                character: 9,
-            },
-        };
+        let range = Range { start: Position { line: 2, character: 4 }, end: Position { line: 2, character: 9 } };
         let hover = Hover::new("**route** `orders.index`").range(range);
         assert_eq!(hover.markdown, "**route** `orders.index`");
         assert_eq!(hover.range, Some(range));

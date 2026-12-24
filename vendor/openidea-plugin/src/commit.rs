@@ -21,10 +21,7 @@ pub struct CommitProblem {
 
 impl CommitProblem {
     pub fn new(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-            location: None,
-        }
+        Self { message: message.into(), location: None }
     }
 
     pub fn at(mut self, location: Location) -> Self {
@@ -37,10 +34,5 @@ impl CommitProblem {
 pub trait CommitChecks {
     /// Runs the declared check `check` on `draft`: no problems lets the commit
     /// go on. An error is reported as a problem of the check.
-    fn check(
-        &mut self,
-        check: &str,
-        draft: &CommitDraft,
-        ctx: &Invocation,
-    ) -> Result<Vec<CommitProblem>, Error>;
+    fn check(&mut self, check: &str, draft: &CommitDraft, ctx: &Invocation) -> Result<Vec<CommitProblem>, Error>;
 }

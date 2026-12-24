@@ -8,18 +8,11 @@ use openidea_plugin::{
 fn process_captured_and_stream_apis_are_available_in_sdk() {
     let mock = MockHost::install().with_capabilities(&["process:git"]);
     mock.on_process("git", |_args, _stdin| {
-        Ok(ProcessOutput {
-            status: Some(0),
-            stdout: "mock stdout".into(),
-            stderr: String::new(),
-        })
+        Ok(ProcessOutput { status: Some(0), stdout: "mock stdout".into(), stderr: String::new() })
     });
 
     let cmd = Command::new("git").arg("status");
-    let options = ProcessOptions {
-        max_output_bytes: Some(8 << 20),
-        buffer_bytes: Some(64 << 10),
-    };
+    let options = ProcessOptions { max_output_bytes: Some(8 << 20), buffer_bytes: Some(64 << 10) };
 
     let out = host::run_captured(&cmd, None, None, Some(options)).unwrap();
     assert_eq!(out.status, Some(0));

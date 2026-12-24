@@ -8,6 +8,18 @@
       "title": "GitLab server",
       "description": "HTTPS or HTTP URL of a self-managed GitLab, such as https://gitlab.example.com. Empty uses https://gitlab.com. The IDE asks you to approve the host when you apply this.",
       "default": ""
+    },
+    "extraServer": {
+      "type": "string",
+      "title": "Additional GitLab server",
+      "description": "Optional second self-managed GitLab URL approved for multi-instance accounts.",
+      "default": ""
+    },
+    "oauthClientId": {
+      "type": "string",
+      "title": "OAuth Application ID",
+      "description": "Optional GitLab OAuth 2.0 Application ID (with PKCE and redirect URI http://localhost:19471/callback) for browser sign-in.",
+      "default": ""
     }
   }
 }

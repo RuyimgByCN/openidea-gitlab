@@ -25,20 +25,12 @@ pub struct ProcessLog {
 
 impl ProcessLog {
     pub fn new(program: &str, args: &[&str]) -> Self {
-        Self {
-            program: program.to_owned(),
-            args: strings(args),
-            toggles: Vec::new(),
-        }
+        Self { program: program.to_owned(), args: strings(args), toggles: Vec::new() }
     }
 
     /// Adds a switch above the log that appends `args` when on.
     pub fn toggle(mut self, id: &str, label: &str, args: &[&str]) -> Self {
-        self.toggles.push(LogToggle {
-            id: id.to_owned(),
-            label: label.to_owned(),
-            args: strings(args),
-        });
+        self.toggles.push(LogToggle { id: id.to_owned(), label: label.to_owned(), args: strings(args) });
         self
     }
 }
@@ -69,11 +61,7 @@ pub struct Tab {
 
 impl Tab {
     pub fn new(id: &str, label: &str, body: impl Into<Pane>) -> Self {
-        Self {
-            id: id.to_owned(),
-            label: label.to_owned(),
-            body: body.into(),
-        }
+        Self { id: id.to_owned(), label: label.to_owned(), body: body.into() }
     }
 }
 

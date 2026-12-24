@@ -26,11 +26,5 @@ pub struct SearchPage {
 /// `register_plugin!(MyPlugin, search)`. Calls are bounded, cancellable and
 /// non-interactive. Return at most `limit` items, in relevance order.
 pub trait SearchProvider {
-    fn search(
-        &mut self,
-        category: &str,
-        query: &str,
-        limit: u32,
-        ctx: &Invocation,
-    ) -> Result<SearchPage, Error>;
+    fn search(&mut self, category: &str, query: &str, limit: u32, ctx: &Invocation) -> Result<SearchPage, Error>;
 }

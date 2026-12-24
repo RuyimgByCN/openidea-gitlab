@@ -1,6 +1,4 @@
-use openidea_plugin::{
-    ActionableDecoration, CardAction, Error, Range, StyledDecoration, host, mock::MockHost,
-};
+use openidea_plugin::{ActionableDecoration, CardAction, Error, Range, StyledDecoration, host, mock::MockHost};
 
 fn actionable(command: &str) -> ActionableDecoration {
     ActionableDecoration {
@@ -57,21 +55,9 @@ fn actionable_decoration_bounds_are_enforced() {
     big_tooltip.actions[0].tooltip = Some("t".repeat(257));
     let mut big_arg = base.clone();
     big_arg.actions[0].argument = Some("x".repeat(4097));
-    for bad in [
-        five,
-        empty_label,
-        big_label,
-        wide_label,
-        control_label,
-        big_tooltip,
-        big_arg,
-    ] {
+    for bad in [five, empty_label, big_label, wide_label, control_label, big_tooltip, big_arg] {
         assert!(host::set_actionable_decorations("a.txt", "handoff", &[bad]).is_err());
-        assert_eq!(
-            mock.actionable_decorations(),
-            before,
-            "a rejected call changes nothing"
-        );
+        assert_eq!(mock.actionable_decorations(), before, "a rejected call changes nothing");
     }
 
     // A rejected call must not withdraw another kind sharing the set id either.
@@ -117,10 +103,7 @@ fn actionable_sets_share_ids_and_limits_with_other_sets() {
     };
     host::set_styled_decorations("a.txt", "todo", &[styled]).unwrap();
     host::set_actionable_decorations("a.txt", "todo", &[actionable("continue")]).unwrap();
-    assert!(
-        mock.styled_decorations().is_empty(),
-        "the last call for a set id wins"
-    );
+    assert!(mock.styled_decorations().is_empty(), "the last call for a set id wins");
     assert_eq!(mock.actionable_decorations().len(), 1);
     for i in 0..49 {
         host::set_decorations("a.txt", &format!("set{i}"), &[]).unwrap();
