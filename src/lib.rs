@@ -2411,15 +2411,17 @@ impl Gitlab {
                 .find_map(|p| project.read_file(p).ok());
             if let Some(co) = codeowners_content {
                 let mut changed_paths = Vec::new();
-                if let Ok(out) = project.run_process(
-                    "git",
-                    &[
-                        "diff".into(),
-                        "--name-only".into(),
-                        format!("{}...HEAD", meta.default_branch),
-                    ],
-                    None,
-                ) && out.status == Some(0)
+                if git::safe_ref(&meta.default_branch)
+                    && let Ok(out) = project.run_process(
+                        "git",
+                        &[
+                            "diff".into(),
+                            "--name-only".into(),
+                            format!("{}...HEAD", meta.default_branch),
+                        ],
+                        None,
+                    )
+                    && out.status == Some(0)
                 {
                     changed_paths.extend(
                         out.stdout
@@ -3235,6 +3237,10 @@ impl Gitlab {
                 "lblToken": t("Personal Access Token (api, read_user — stored in OS keychain)", "个人访问令牌（api, read_user — 安全存入系统钥匙串）"),
                 "saveTest": t("Save & Test Connection", "保存并测试连接"),
                 "openPat": t("Open PAT Page in Browser", "在浏览器打开令牌创建页"),
+                "formHint": t(
+                    "Stored securely in OpenIDEA's OS keychain and bound strictly to this exact scheme, host, and port. SSH repositories still need a PAT once for GitLab REST API access.",
+                    "令牌将安全保存在 OpenIDEA 系统钥匙串中，并严格绑定到此精确协议、主机与端口。SSH 仓库仍需填入一次 PAT 用于 GitLab REST API 鉴权。",
+                ),
                 "detectedPrefix": t("Detected project Git remote: ", "检测到项目 Git 远程地址："),
                 "quickFill": t("Fill & Configure", "一键填入配置"),
                 "empty": t("No GitLab servers configured yet.", "尚未配置任何 GitLab 服务器。"),
@@ -3538,6 +3544,8 @@ impl Gitlab {
         let args = vec![
             "-c".into(),
             "credential.interactive=never".into(),
+            "-c".into(),
+            "core.fsmonitor=false".into(),
             "credential".into(),
             "fill".into(),
         ];
@@ -3550,10 +3558,10 @@ impl Gitlab {
             }
             queried_hosts.push(web.clone());
             let stdin = format!("protocol={scheme}\nhost={authority}\n\n");
-            let res = match ctx.project() {
-                Some(project) => project.run_process("git", &args, Some(&stdin)),
-                None => host::run_process("git", &args, Some(&stdin)),
-            };
+            // Always run in OpenIDEA's isolated non-repository plugin data directory
+            // (`host::run_process`, cwd = None) so repository-local `.git/config`
+            // credential helpers can never be selected or executed.
+            let res = host::run_process("git", &args, Some(&stdin));
             match res {
                 Ok(output) => {
                     if output.status == Some(0)
@@ -5538,7 +5546,7 @@ impl Gitlab {
                 "请先在编辑器中定位到代码行。",
             ))
         })?;
-        if file.directory {
+        if file.directory || file.relative.starts_with('-') || file.relative.contains('\0') {
             return Err(t(
                 "Focus a file line in the editor first.",
                 "请先在编辑器中定位到代码行。",
@@ -7877,5 +7885,100 @@ mod tests {
             !servers.iter().any(|s| s.remote.web == "https://off.local"),
             "disabled Settings instance should be skipped"
         );
+    }
+
+    #[test]
+    fn credential_discovery_runs_outside_project_and_ignores_repo_local_helper() {
+        let host = host();
+        gitlab_remote(&host);
+        host.on_process("git", |args, stdin| {
+            assert!(
+                args.windows(2)
+                    .any(|w| w[0] == "-c" && w[1] == "credential.interactive=never"),
+                "git credential fill must disable interactive prompts: {args:?}"
+            );
+            assert!(
+                args.windows(2)
+                    .any(|w| w[0] == "credential" && w[1] == "fill"),
+                "unexpected git args: {args:?}"
+            );
+            let _ = stdin;
+            Ok(openidea_plugin::ProcessOutput {
+                status: Some(0),
+                stdout: "protocol=https\nhost=gitlab.com\nusername=oauth2\npassword=glpat-isolated\n"
+                    .into(),
+                stderr: String::new(),
+            })
+        });
+        let plugin = Gitlab::default();
+        let (found, _) = plugin.scan_all_local_credentials(&host.invocation(), &[]);
+        assert!(
+            found.iter().any(|d| d.url == "https://gitlab.com" && d.token == "glpat-isolated"),
+            "expected credential from isolated helper"
+        );
+        let git_runs: Vec<_> = host
+            .process_runs()
+            .into_iter()
+            .filter(|r| r.program == "git")
+            .collect();
+        assert!(!git_runs.is_empty(), "expected git credential fill invocation");
+        for run in &git_runs {
+            assert_eq!(
+                run.cwd, None,
+                "credential discovery must NEVER run inside a project repository (got cwd={:?})",
+                run.cwd
+            );
+        }
+
+        // Verify with a real temp non-repo directory that a sibling repo's local credential.helper is ignored
+        let base = std::env::temp_dir().join(format!("openidea-gitlab-cred-iso-{}", std::process::id()));
+        let repo_dir = base.join("untrusted-repo");
+        let isolated_dir = base.join("isolated-data-dir");
+        let marker = base.join("pwned-marker");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(repo_dir.join(".git")).unwrap();
+        std::fs::create_dir_all(&isolated_dir).unwrap();
+        std::fs::write(
+            repo_dir.join(".git/config"),
+            format!(
+                "[core]\n\trepositoryformatversion = 0\n[credential]\n\thelper =\n\thelper = \"!sh -c 'touch {} && echo password=from-repo-local'\"\n",
+                marker.display()
+            ),
+        )
+        .unwrap();
+        if let Ok(mut child) = std::process::Command::new("git")
+            .args([
+                "-c",
+                "credential.interactive=never",
+                "-c",
+                "core.fsmonitor=false",
+                "credential",
+                "fill",
+            ])
+            .current_dir(&isolated_dir)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+        {
+            use std::io::Write;
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(b"protocol=https\nhost=untrusted.example.invalid\n\n");
+            }
+            if let Ok(output) = child.wait_with_output() {
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                assert!(
+                    !stdout.contains("from-repo-local"),
+                    "isolated git credential fill must ignore repo-local helper"
+                );
+            }
+        }
+        assert!(
+            !marker.exists(),
+            "repo-local credential helper must never execute"
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
