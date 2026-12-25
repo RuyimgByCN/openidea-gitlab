@@ -77,7 +77,27 @@ description = "Per-server personal access tokens managed by GitLab: Manage Accou
 
 [contributes.settings]
 title = "GitLab"
+
+[[contributes.settings.pages]]
+id = "general"
+title = "GitLab"
 schema = "settings.schema.json"
+
+[[contributes.settings.pages.actions]]
+title = "Detect & Configure Project Server"
+command = "configure-detected-server"
+
+[[contributes.settings.pages.actions]]
+title = "Import Local Credentials"
+command = "import-credentials"
+
+[[contributes.settings.pages.actions]]
+title = "Manage Accounts"
+command = "manage-accounts"
+
+[[contributes.settings.pages.actions]]
+title = "Create Access Token"
+command = "create-token"
 
 [[contributes.cloneSources]]
 id = "gitlab"
