@@ -2421,16 +2421,42 @@ fn call(
     path: &str,
     body: Option<Vec<u8>>,
 ) -> HttpCallResult {
-    if !server.token_ready() {
-        return Err("Enter a GitLab personal access token in Settings › Plugins › GitLab.".into());
+    let mut headers = vec![("Content-Type".into(), "application/json".into())];
+    match &server.auth {
+        crate::accounts::ServerAuth::Bound(binding) => {
+            if !git::same_origin(&binding.origin, &server.remote.web) {
+                return Err(format!(
+                    "Refused to send credentials bound to {} to {}.",
+                    binding.origin, server.remote.web
+                ));
+            }
+            if !host::secret_is_set(&binding.secret_name) {
+                return Err(format!(
+                    "Enter a GitLab personal access token for {} in Settings › Plugins › GitLab.",
+                    server.remote.web
+                ));
+            }
+            headers.push(("PRIVATE-TOKEN".into(), binding.placeholder.clone()));
+        }
+        crate::accounts::ServerAuth::Missing => {
+            return Err(format!(
+                "No GitLab personal access token bound to {}. Add an account for this server in GitLab: Manage Accounts.",
+                server.remote.web
+            ));
+        }
+        crate::accounts::ServerAuth::Anonymous => {
+            if !method.eq_ignore_ascii_case("GET") {
+                return Err(format!(
+                    "Add a GitLab account for {} before making changes.",
+                    server.remote.web
+                ));
+            }
+        }
     }
     let request = HttpRequest {
         method: method.into(),
         url: format!("{}/api/v4{path}", server.remote.web),
-        headers: vec![
-            ("PRIVATE-TOKEN".into(), server.token_placeholder.clone()),
-            ("Content-Type".into(), "application/json".into()),
-        ],
+        headers,
         body,
         timeout_ms: Some(20_000),
     };

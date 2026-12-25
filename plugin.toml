@@ -6,6 +6,7 @@ authors = ["RuyimgByCN"]
 license = "Apache-2.0"
 categories = ["vcs"]
 icon = "icon.svg"
+icon-dark = "icon_dark.svg"
 engines.openidea = "^1.26"
 wasm = "dist/plugin.wasm"
 activation = [
@@ -80,25 +81,27 @@ schema = "settings.schema.json"
 [[contributes.cloneSources]]
 id = "gitlab"
 label = "GitLab"
-icon = "icon.svg"
+icon = "sidebar.svg"
 web = "clone/index.html"
 
 [[contributes.webTabs]]
 id = "detail"
 title = "GitLab Detail"
 icon = "icon.svg"
+iconDark = "icon_dark.svg"
 web = "web/detail.html"
 
 [[contributes.webTabs]]
 id = "create-mr"
 title = "New Merge Request"
 icon = "icon.svg"
+iconDark = "icon_dark.svg"
 web = "web/create-mr.html"
 
 [[contributes.views]]
 id = "merge-requests"
 title = "GitLab"
-icon = "icon.svg"
+icon = "sidebar.svg"
 location = "left"
 group = "gitlab"
 
@@ -487,6 +490,16 @@ category = "GitLab"
 [[contributes.commands]]
 id = "import-credentials"
 title = "GitLab: Import Accounts from Machine Credentials"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "configure-detected-server"
+title = "GitLab: Auto-Configure Current Project's GitLab Server"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "dismiss-server-prompt"
+title = "GitLab: Dismiss Auto-Configure Prompt"
 category = "GitLab"
 
 [[contributes.commands]]

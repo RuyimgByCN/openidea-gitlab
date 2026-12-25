@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::git::{self, RemoteProject};
 
 const STORAGE_KEY: &str = "accounts:list";
+const LEGACY_TOKEN_ORIGIN_KEY: &str = "legacy:token:origin";
 pub const DEFAULT_TOKEN_PLACEHOLDER: &str = "{{secret:token}}";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,34 +38,97 @@ impl Account {
     pub fn has_token(&self) -> bool {
         host::secret_is_set(&self.secret_name())
     }
-
-    pub fn to_remote_project(&self, project: String) -> RemoteProject {
-        RemoteProject {
-            host: self.host.clone(),
-            project,
-            web: self.web.clone(),
-        }
-    }
 }
 
-/// Resolved server endpoint plus the `{{secret:...}}` placeholder to send on requests.
+/// A credential bound strictly to a single canonical server origin (`scheme://host[:port]`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TokenBinding {
+    pub origin: String,
+    pub secret_name: String,
+    pub placeholder: String,
+}
+
+/// Authentication state for a `ResolvedServer`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ServerAuth {
+    /// Credential bound strictly to `binding.origin`.
+    Bound(TokenBinding),
+    /// No credential is bound to this origin; authenticated calls must fail and prompt setup.
+    Missing,
+    /// Explicitly unauthenticated read-only access (e.g. public MR opened by URL).
+    /// GET requests omit `PRIVATE-TOKEN`; write requests are refused.
+    Anonymous,
+}
+
+/// Resolved server endpoint plus its origin-bound authentication state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResolvedServer {
     pub remote: RemoteProject,
-    pub secret_name: String,
-    pub token_placeholder: String,
+    pub auth: ServerAuth,
     pub label: String,
 }
 
 impl ResolvedServer {
     pub fn token_ready(&self) -> bool {
-        host::secret_is_set(&self.secret_name)
+        match &self.auth {
+            ServerAuth::Bound(binding) => {
+                git::same_origin(&binding.origin, &self.remote.web)
+                    && host::secret_is_set(&binding.secret_name)
+            }
+            ServerAuth::Missing | ServerAuth::Anonymous => false,
+        }
+    }
+
+    pub fn unauthenticated(remote: RemoteProject) -> Self {
+        Self {
+            label: remote.host.clone(),
+            remote,
+            auth: ServerAuth::Anonymous,
+        }
     }
 
     pub fn with_project(&self, project: String) -> Self {
         let mut copy = self.clone();
         copy.remote.project = project;
         copy
+    }
+}
+
+/// Returns a `ServerAuth` binding the legacy `token` secret to `origin` only if the legacy
+/// token is set and bound to that exact origin (scheme, host, and port).
+fn legacy_token_binding_for(origin: &str) -> ServerAuth {
+    let Some((_, _, canonical)) = git::normalize_origin(origin) else {
+        return ServerAuth::Missing;
+    };
+    if !host::secret_is_set("token") {
+        let _ = host::storage::delete(LEGACY_TOKEN_ORIGIN_KEY);
+        return ServerAuth::Missing;
+    }
+    let stored = host::storage::get(LEGACY_TOKEN_ORIGIN_KEY)
+        .ok()
+        .flatten()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    match stored {
+        Some(bound_origin) => {
+            if git::same_origin(&bound_origin, &canonical) {
+                ServerAuth::Bound(TokenBinding {
+                    origin: canonical,
+                    secret_name: "token".into(),
+                    placeholder: DEFAULT_TOKEN_PLACEHOLDER.into(),
+                })
+            } else {
+                ServerAuth::Missing
+            }
+        }
+        None => {
+            let _ = host::storage::set(LEGACY_TOKEN_ORIGIN_KEY, &canonical);
+            ServerAuth::Bound(TokenBinding {
+                origin: canonical,
+                secret_name: "token".into(),
+                placeholder: DEFAULT_TOKEN_PLACEHOLDER.into(),
+            })
+        }
     }
 }
 
@@ -103,7 +167,10 @@ pub fn add_account(url: &str, label: Option<&str>, token: &str) -> Result<Accoun
     let parsed = git::server_from_setting(Some(url))?;
     let mut accounts = load_accounts();
     let base_id = make_account_id(&parsed.host);
-    let id = if let Some(existing) = accounts.iter().find(|a| git::same_host(&a.host, &parsed.host)) {
+    let id = if let Some(existing) = accounts
+        .iter()
+        .find(|a| git::same_origin(&a.web, &parsed.web))
+    {
         existing.id.clone()
     } else {
         let mut candidate = base_id.clone();
@@ -148,70 +215,82 @@ pub fn remove_account(id: &str) -> Result<bool, String> {
 }
 
 /// Returns all configured servers: saved multi-instance accounts plus the default setting server
-/// (if not already covered by an account with the same host).
+/// (if not already covered by an account with the exact same origin).
+///
+/// The optional `extraServer` setting only grants network permission; it never reuses the legacy
+/// `token` secret and requires its own origin-bound account.
 pub fn all_servers() -> Result<Vec<ResolvedServer>, String> {
     let mut out = Vec::new();
     for acc in load_accounts() {
+        let Some((_, host, canonical_web)) = git::normalize_origin(&acc.web) else {
+            continue;
+        };
+        let remote = RemoteProject {
+            host,
+            project: String::new(),
+            web: canonical_web.clone(),
+        };
         out.push(ResolvedServer {
-            remote: acc.to_remote_project(String::new()),
-            secret_name: acc.secret_name(),
-            token_placeholder: acc.token_placeholder(),
+            remote,
+            auth: ServerAuth::Bound(TokenBinding {
+                origin: canonical_web,
+                secret_name: acc.secret_name(),
+                placeholder: acc.token_placeholder(),
+            }),
             label: acc.label,
         });
     }
     let default_remote = git::server_from_setting(host::setting_string("server").as_deref())?;
     if !out
         .iter()
-        .any(|s| git::same_host(&s.remote.host, &default_remote.host))
+        .any(|s| git::same_origin(&s.remote.web, &default_remote.web))
     {
+        let auth = legacy_token_binding_for(&default_remote.web);
         out.push(ResolvedServer {
             label: default_remote.host.clone(),
             remote: default_remote,
-            secret_name: "token".into(),
-            token_placeholder: DEFAULT_TOKEN_PLACEHOLDER.into(),
-        });
-    }
-    if let Some(extra_raw) = host::setting_string("extraServer")
-        && !extra_raw.trim().is_empty()
-        && let Ok(extra_remote) = git::server_from_setting(Some(&extra_raw))
-        && !out
-            .iter()
-            .any(|s| git::same_host(&s.remote.host, &extra_remote.host))
-    {
-        out.push(ResolvedServer {
-            label: extra_remote.host.clone(),
-            remote: extra_remote,
-            secret_name: "token".into(),
-            token_placeholder: DEFAULT_TOKEN_PLACEHOLDER.into(),
+            auth,
         });
     }
     Ok(out)
 }
 
-/// Resolves the primary/default server (prefers matching the `server` setting, otherwise first saved account).
+/// Resolves the primary/default server (prefers a saved account with the exact `server` origin,
+/// otherwise uses the `server` setting with the legacy `token` only if bound to that exact origin).
 pub fn default_server() -> Result<ResolvedServer, String> {
     let configured = git::server_from_setting(host::setting_string("server").as_deref())?;
     if let Some(acc) = load_accounts()
         .into_iter()
-        .find(|a| git::same_host(&a.host, &configured.host))
+        .find(|a| git::same_origin(&a.web, &configured.web))
     {
         return Ok(ResolvedServer {
-            remote: acc.to_remote_project(String::new()),
-            secret_name: acc.secret_name(),
-            token_placeholder: acc.token_placeholder(),
+            remote: RemoteProject {
+                host: configured.host,
+                project: String::new(),
+                web: configured.web.clone(),
+            },
+            auth: ServerAuth::Bound(TokenBinding {
+                origin: configured.web,
+                secret_name: acc.secret_name(),
+                placeholder: acc.token_placeholder(),
+            }),
             label: acc.label,
         });
     }
+    let auth = legacy_token_binding_for(&configured.web);
     Ok(ResolvedServer {
         label: configured.host.clone(),
         remote: configured,
-        secret_name: "token".into(),
-        token_placeholder: DEFAULT_TOKEN_PLACEHOLDER.into(),
+        auth,
     })
 }
 
 /// Finds the best matching `(remote_name, ResolvedServer)` for a project's git remotes across
 /// all configured GitLab instances, preferring `preferred_remote` (if set), then `origin`.
+///
+/// HTTP/HTTPS remotes require an exact origin match (scheme, host, and port).
+/// SSH remotes (which carry no HTTP scheme/port) match by host and always send requests to the
+/// matched account's own bound origin.
 pub fn match_any_remote(
     remotes: &[(String, String)],
 ) -> Result<(String, ResolvedServer), String> {
@@ -225,13 +304,25 @@ pub fn match_any_remote_preferring(
     let servers = all_servers()?;
     let mut found: Vec<(String, ResolvedServer)> = Vec::new();
     for (name, url) in remotes {
-        if let Some(parsed) = git::parse_remote(url)
-            && let Some(server) = servers
-                .iter()
-                .find(|s| git::same_host(&s.remote.host, &parsed.host))
-            {
+        if let Some(parsed) = git::parse_remote(url) {
+            let matched = if git::is_ssh_remote(url) {
+                servers
+                    .iter()
+                    .find(|s| git::same_origin(&s.remote.web, &parsed.web))
+                    .or_else(|| {
+                        servers
+                            .iter()
+                            .find(|s| git::same_host(&s.remote.host, &parsed.host))
+                    })
+            } else {
+                servers
+                    .iter()
+                    .find(|s| git::same_origin(&s.remote.web, &parsed.web))
+            };
+            if let Some(server) = matched {
                 found.push((name.clone(), server.with_project(parsed.project)));
             }
+        }
     }
     let Some((name, resolved)) = preferred_remote
         .and_then(|pref| found.iter().find(|(name, _)| name == pref).cloned())
@@ -247,21 +338,18 @@ pub fn match_any_remote_preferring(
     Ok((name, resolved))
 }
 
-/// Resolves a `ResolvedServer` for an arbitrary `RemoteProject` (used when opening/pinning an MR by URL).
-pub fn resolve_for_remote(remote: RemoteProject) -> Result<ResolvedServer, String> {
+/// Resolves an authenticated `ResolvedServer` for an arbitrary `RemoteProject` (e.g. MR by URL)
+/// ONLY when a configured account or legacy token is bound to the exact origin (scheme, host, port).
+/// Returns `Ok(None)` when no credential is bound to that origin.
+pub fn resolve_for_remote(remote: &RemoteProject) -> Result<Option<ResolvedServer>, String> {
     let servers = all_servers()?;
     if let Some(server) = servers
         .into_iter()
-        .find(|s| git::same_host(&s.remote.host, &remote.host))
+        .find(|s| git::same_origin(&s.remote.web, &remote.web) && s.token_ready())
     {
-        return Ok(server.with_project(remote.project));
+        return Ok(Some(server.with_project(remote.project.clone())));
     }
-    Ok(ResolvedServer {
-        label: remote.host.clone(),
-        remote,
-        secret_name: "token".into(),
-        token_placeholder: DEFAULT_TOKEN_PLACEHOLDER.into(),
-    })
+    Ok(None)
 }
 
 /// A GitLab server credential discovered from local machine tooling (never persisted in plaintext).
@@ -387,7 +475,7 @@ pub fn parse_git_credentials(text: &str) -> Vec<DiscoveredAccount> {
         }
         let url = format!("{scheme}://{hostport}");
         if let Ok(parsed) = git::server_from_setting(Some(&url))
-            && seen_hosts.insert(parsed.host.clone())
+            && seen_hosts.insert(parsed.web.clone())
         {
             out.push(DiscoveredAccount {
                 url: parsed.web,
@@ -431,6 +519,72 @@ fn percent_decode(input: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+const NON_GITLAB_HOSTS: &[&str] = &[
+    "github.com",
+    "ssh.github.com",
+    "gitee.com",
+    "bitbucket.org",
+    "codeberg.org",
+    "gitcode.com",
+    "sr.ht",
+    "git.sr.ht",
+    "dev.azure.com",
+    "ssh.dev.azure.com",
+    "sourceforge.net",
+];
+
+/// Detects an unconfigured Git remote that is likely a self-managed GitLab server.
+/// Skips well-known non-GitLab public hosts and hosts already present in `all_servers()`.
+pub fn detect_unconfigured_remote(
+    remotes: &[(String, String)],
+) -> Option<(String, RemoteProject)> {
+    let configured = all_servers().unwrap_or_default();
+    let mut candidates: Vec<(String, RemoteProject)> = Vec::new();
+    for (name, url) in remotes {
+        let Some(parsed) = git::parse_remote(url) else {
+            continue;
+        };
+        if NON_GITLAB_HOSTS
+            .iter()
+            .any(|h| git::same_host(h, &parsed.host))
+        {
+            continue;
+        }
+        let already_configured = if git::is_ssh_remote(url) {
+            configured
+                .iter()
+                .any(|s| git::same_host(&s.remote.host, &parsed.host))
+        } else {
+            configured
+                .iter()
+                .any(|s| git::same_origin(&s.remote.web, &parsed.web))
+        };
+        if already_configured {
+            continue;
+        }
+        candidates.push((name.clone(), parsed));
+    }
+    candidates
+        .iter()
+        .find(|(_, p)| p.host.contains("gitlab"))
+        .cloned()
+        .or_else(|| candidates.iter().find(|(n, _)| n == "origin").cloned())
+        .or_else(|| candidates.into_iter().next())
+}
+
+pub fn is_autoconfig_dismissed(host: &str) -> bool {
+    let key = format!("dismiss-autoconfig:{}", host.to_ascii_lowercase());
+    host::storage::get(&key)
+        .ok()
+        .flatten()
+        .is_some_and(|v| v == "true")
+}
+
+pub fn dismiss_autoconfig(host: &str) {
+    let key = format!("dismiss-autoconfig:{}", host.to_ascii_lowercase());
+    let _ = host::storage::set(&key, "true");
 }
 
 pub fn discover_from_glab() -> Result<Vec<DiscoveredAccount>, openidea_plugin::Error> {

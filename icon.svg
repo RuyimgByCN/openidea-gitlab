@@ -1,24 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#29243A"/>
-      <stop offset="100%" stop-color="#171422"/>
+      <stop offset="0%" stop-color="#FFF8F5"/>
+      <stop offset="100%" stop-color="#FCEAE3"/>
     </linearGradient>
     <linearGradient id="core" x1="0.5" y1="0" x2="0.5" y2="1">
-      <stop offset="0%" stop-color="#E84A2F"/>
-      <stop offset="100%" stop-color="#D4351C"/>
+      <stop offset="0%" stop-color="#E24329"/>
+      <stop offset="100%" stop-color="#C9331B"/>
     </linearGradient>
     <linearGradient id="cheek" x1="0.5" y1="0" x2="0.5" y2="1">
       <stop offset="0%" stop-color="#FC6D26"/>
-      <stop offset="100%" stop-color="#EE5622"/>
+      <stop offset="100%" stop-color="#E8531E"/>
     </linearGradient>
     <linearGradient id="wing" x1="0.5" y1="0" x2="0.5" y2="1">
       <stop offset="0%" stop-color="#FCA326"/>
-      <stop offset="100%" stop-color="#F78823"/>
+      <stop offset="100%" stop-color="#F2851D"/>
     </linearGradient>
   </defs>
   <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#bg)"/>
-  <rect x="2.5" y="2.5" width="59" height="59" rx="13.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.1"/>
+  <rect x="2.5" y="2.5" width="59" height="59" rx="13.5" fill="none" stroke="#E24329" stroke-opacity="0.18"/>
   <!-- Ears -->
   <polygon fill="url(#core)" points="18,14 24,28 14,28"/>
   <polygon fill="url(#core)" points="46,14 50,28 40,28"/>

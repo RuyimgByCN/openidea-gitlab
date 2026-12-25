@@ -94,6 +94,8 @@ pub struct Gitlab {
     todos_cache: Vec<api::TodoItem>,
     /// Tracks last `(project_root, branch)` auto-checked for MR review mode to avoid redundant fetches.
     last_auto_review_branch: Option<(String, String)>,
+    /// Tracks unconfigured remote hosts already prompted in this session to avoid notification spam.
+    prompted_hosts: HashSet<String>,
     expanded_pipelines: HashSet<u64>,
     pipeline_jobs: HashMap<u64, Vec<api::Job>>,
     job_logs: HashMap<String, JobLogContext>,
@@ -123,6 +125,7 @@ impl Default for Gitlab {
             selected_todo: None,
             todos_cache: Vec::new(),
             last_auto_review_branch: None,
+            prompted_hosts: HashSet::new(),
             expanded_pipelines: HashSet::new(),
             pipeline_jobs: HashMap::new(),
             job_logs: HashMap::new(),
@@ -565,6 +568,13 @@ impl Plugin for Gitlab {
             "create-token" => self.create_token(),
             "manage-accounts" => self.manage_accounts(ctx),
             "import-credentials" => self.import_credentials(ctx),
+            "configure-detected-server" => self.configure_detected_server(ctx, arg),
+            "dismiss-server-prompt" => {
+                if let Some(host_name) = arg {
+                    accounts::dismiss_autoconfig(host_name);
+                }
+                Ok(None)
+            }
             "open-settings" => {
                 let _ = host::open_settings(arg.or(Some("#server")));
                 Ok(None)
@@ -754,6 +764,9 @@ impl Gitlab {
             }
             (_, "settings") => {
                 let _ = host::open_settings(Some("#server"));
+            }
+            (_, "configure-server") => {
+                self.configure_detected_server(ctx, None)?;
             }
             (MR_VIEW, "create") => {
                 self.open_create_mr_form(ctx)?;
@@ -947,7 +960,7 @@ impl Gitlab {
             Ok(work) => work,
             Err(message) => {
                 let _ = host::set_view_badge(MR_VIEW, None);
-                return Ok(show(&message, buttons, None));
+                return Ok(self.unconfigured_or_message(ctx, &message, buttons));
             }
         };
         if !work.server.token_ready() {
@@ -1030,7 +1043,7 @@ impl Gitlab {
         let buttons = pipeline_buttons(self.pipe_branch_only);
         let work = match require_work(ctx)? {
             Ok(work) => work,
-            Err(message) => return Ok(show(&message, buttons, None)),
+            Err(message) => return Ok(self.unconfigured_or_message(ctx, &message, buttons)),
         };
         if !work.server.token_ready() {
             return Ok(show(
@@ -1139,7 +1152,7 @@ impl Gitlab {
         let buttons = issue_buttons();
         let work = match require_work(ctx)? {
             Ok(work) => work,
-            Err(message) => return Ok(show(&message, buttons, None)),
+            Err(message) => return Ok(self.unconfigured_or_message(ctx, &message, buttons)),
         };
         if !work.server.token_ready() {
             return Ok(show(
@@ -3038,24 +3051,241 @@ impl Gitlab {
         Ok(Some(imported.join(", ")))
     }
 
+    fn unconfigured_or_message(
+        &mut self,
+        ctx: &Invocation,
+        fallback: &str,
+        mut buttons: Vec<Button>,
+    ) -> View {
+        if let Some(project) = ctx.project()
+            && let Ok(remotes) = project.vcs_remotes()
+            && let Some((_, parsed)) = accounts::detect_unconfigured_remote(&remotes)
+        {
+            self.maybe_prompt_detected_remote(ctx);
+            let msg = if zh() {
+                format!(
+                    "检测到当前项目远程地址 {}，尚未配置为 GitLab 服务器。点击顶部「配置服务器」一键接入。",
+                    parsed.web
+                )
+            } else {
+                format!(
+                    "Detected project remote {}. Click 'Configure Server' above to connect it as a GitLab instance.",
+                    parsed.web
+                )
+            };
+            buttons.push(
+                Button::new("configure-server", t("Configure Server", "配置服务器"))
+                    .icon("settings"),
+            );
+            return show(&msg, buttons, Some(&parsed.host));
+        }
+        show(fallback, buttons, None)
+    }
+
+    fn maybe_prompt_detected_remote(&mut self, ctx: &Invocation) {
+        let Some(project) = ctx.project() else {
+            return;
+        };
+        let Ok(remotes) = project.vcs_remotes() else {
+            return;
+        };
+        let Some((_, parsed)) = accounts::detect_unconfigured_remote(&remotes) else {
+            return;
+        };
+        if self.prompted_hosts.contains(&parsed.host)
+            || accounts::is_autoconfig_dismissed(&parsed.host)
+        {
+            return;
+        }
+        self.prompted_hosts.insert(parsed.host.clone());
+        let body = if zh() {
+            format!(
+                "检测到当前仓库指向 {}，是否自动配置为 GitLab 服务器？",
+                parsed.web
+            )
+        } else {
+            format!(
+                "Detected Git remote on {}. Configure it as a GitLab server?",
+                parsed.web
+            )
+        };
+        let _ = host::notify_with_actions(
+            NotificationLevel::Info,
+            "GitLab",
+            &body,
+            &[
+                NotificationAction::new(
+                    format!("{} {}", t("Configure", "配置"), parsed.host),
+                    "configure-detected-server",
+                )
+                .argument(parsed.web),
+                NotificationAction::new(t("Don't Ask Again", "不再提示"), "dismiss-server-prompt")
+                    .argument(parsed.host),
+            ],
+        );
+    }
+
+    fn configure_detected_server(
+        &mut self,
+        ctx: &Invocation,
+        arg: Option<&str>,
+    ) -> Result<Option<String>, Error> {
+        let detected_web = arg
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                let project = ctx.project()?;
+                let remotes = project.vcs_remotes().ok()?;
+                accounts::detect_unconfigured_remote(&remotes).map(|(_, p)| p.web)
+            });
+        let Some(server_url) = detected_web else {
+            return self.manage_accounts(ctx);
+        };
+        let parsed = git::server_from_setting(Some(&server_url)).map_err(Error::from)?;
+
+        // 1. Try local machine credentials first (glab CLI or Git Credential Helper)
+        let mut found_token: Option<(String, String)> = None;
+        if let Ok(glab_list) = accounts::discover_from_glab()
+            && let Some(hit) = glab_list
+                .into_iter()
+                .find(|d| git::same_origin(&d.url, &parsed.web))
+        {
+            found_token = Some((hit.token, "glab CLI".into()));
+        }
+        if found_token.is_none()
+            && let Some((scheme, authority)) = git::origin_scheme_and_authority(&parsed.web)
+        {
+            let stdin = format!("protocol={scheme}\nhost={authority}\n\n");
+            let args = vec![
+                "-c".into(),
+                "credential.interactive=never".into(),
+                "credential".into(),
+                "fill".into(),
+            ];
+            let out = match ctx.project() {
+                Some(project) => project.run_process("git", &args, Some(&stdin)).ok(),
+                None => host::run_process("git", &args, Some(&stdin)).ok(),
+            };
+            if let Some(output) = out
+                && output.status == Some(0)
+                && let Some(tok) = accounts::parse_git_credential_fill(&output.stdout)
+            {
+                found_token = Some((tok, "Git Credential Helper".into()));
+            }
+        }
+
+        if let Some((token, source)) = found_token
+            && host::confirm(
+                &format!(
+                    "{} {} ({source})?",
+                    t("Import detected credentials for", "导入检测到的本机凭证："),
+                    parsed.web
+                ),
+                t(
+                    "The token will be stored securely in OpenIDEA's OS keychain.",
+                    "令牌将安全保存到 OpenIDEA 系统钥匙串。",
+                ),
+            )?
+        {
+            let acc = accounts::add_account(&parsed.web, Some(&parsed.host), &token)
+                .map_err(Error::from)?;
+            self.repos = None;
+            self.meta_cache.clear();
+            self.last_auto_review_branch = None;
+            host::notify(
+                NotificationLevel::Info,
+                "GitLab",
+                &format!("{} {}", t("Configured GitLab server", "已自动配置 GitLab 服务器"), acc.web),
+            );
+            host::refresh_view(MR_VIEW);
+            host::refresh_view(PIPE_VIEW);
+            host::refresh_view(ISSUE_VIEW);
+            self.refresh_status(ctx);
+            return Ok(Some(acc.web));
+        }
+
+        // 2. Otherwise prompt user to paste PAT or open the server's PAT creation page
+        let Some(action) = host::pick(
+            &format!("{} {}", t("Configure GitLab server", "配置 GitLab 服务器"), parsed.web),
+            &[
+                PickItem::new(
+                    "token",
+                    t("Enter Personal Access Token…", "输入个人访问令牌 (PAT)…"),
+                ),
+                PickItem::new(
+                    "create-token",
+                    t(
+                        "Open Personal Access Token page in browser",
+                        "在浏览器打开该服务器的令牌创建页",
+                    ),
+                ),
+                PickItem::new("settings", t("Open GitLab Settings…", "打开 GitLab 设置…")),
+            ],
+        )? else {
+            return Ok(None);
+        };
+        match action.as_str() {
+            "token" => {
+                let Some(token) = host::input(
+                    &format!(
+                        "{} ({})",
+                        t("Personal access token (api, read_user)", "个人访问令牌（api, read_user）"),
+                        parsed.host
+                    ),
+                    None,
+                )?
+                .filter(|s| !s.trim().is_empty()) else {
+                    return Ok(None);
+                };
+                let acc = accounts::add_account(&parsed.web, Some(&parsed.host), token.trim())
+                    .map_err(Error::from)?;
+                self.repos = None;
+                self.meta_cache.clear();
+                self.last_auto_review_branch = None;
+                host::notify(
+                    NotificationLevel::Info,
+                    "GitLab",
+                    &format!("{} {}", t("Configured GitLab server", "已配置 GitLab 服务器"), acc.web),
+                );
+                host::refresh_view(MR_VIEW);
+                host::refresh_view(PIPE_VIEW);
+                host::refresh_view(ISSUE_VIEW);
+                self.refresh_status(ctx);
+                Ok(Some(acc.web))
+            }
+            "create-token" => {
+                host::open_url(&format!(
+                    "{}/-/user_settings/personal_access_tokens?name=OpenIDEA&scopes=api,read_user",
+                    parsed.web
+                ))?;
+                Ok(None)
+            }
+            "settings" => {
+                let _ = host::open_settings(Some("#server"));
+                Ok(None)
+            }
+            _ => Ok(None),
+        }
+    }
+
     fn discover_from_git_helper(
         &self,
         ctx: &Invocation,
     ) -> Result<Vec<accounts::DiscoveredAccount>, Error> {
-        let mut candidates: Vec<(String, String)> = Vec::new();
+        let mut candidates: Vec<(String, String, String)> = Vec::new();
         if let Some(project) = ctx.project()
             && let Ok(remotes) = project.vcs_remotes()
         {
             for (_, url) in remotes {
-                if let Some(parsed) = git::parse_remote(&url) {
-                    let scheme = if parsed.web.starts_with("http://") {
-                        "http"
-                    } else {
-                        "https"
-                    };
-                    if !candidates.iter().any(|(_, h)| git::same_host(h, &parsed.host)) {
-                        candidates.push((scheme.into(), parsed.host));
-                    }
+                if let Some(parsed) = git::parse_remote(&url)
+                    && let Some((scheme, authority)) =
+                        git::origin_scheme_and_authority(&parsed.web)
+                    && !candidates
+                        .iter()
+                        .any(|(_, _, web)| git::same_origin(web, &parsed.web))
+                {
+                    candidates.push((scheme, authority, parsed.web));
                 }
             }
         }
@@ -3071,12 +3301,9 @@ impl Gitlab {
                 return Ok(Vec::new());
             };
             let parsed = git::server_from_setting(Some(raw.trim())).map_err(Error::from)?;
-            let scheme = if parsed.web.starts_with("http://") {
-                "http"
-            } else {
-                "https"
-            };
-            candidates.push((scheme.into(), parsed.host));
+            if let Some((scheme, authority)) = git::origin_scheme_and_authority(&parsed.web) {
+                candidates.push((scheme, authority, parsed.web));
+            }
         }
         let args = vec![
             "-c".into(),
@@ -3085,11 +3312,11 @@ impl Gitlab {
             "fill".into(),
         ];
         let mut out = Vec::new();
-        for (scheme, host_name) in candidates {
-            if host_name.chars().any(char::is_control) {
+        for (scheme, authority, web) in candidates {
+            if authority.chars().any(char::is_control) {
                 continue;
             }
-            let stdin = format!("protocol={scheme}\nhost={host_name}\n\n");
+            let stdin = format!("protocol={scheme}\nhost={authority}\n\n");
             let output = match ctx.project() {
                 Some(project) => project
                     .run_process("git", &args, Some(&stdin))
@@ -3098,10 +3325,11 @@ impl Gitlab {
             };
             if output.status == Some(0)
                 && let Some(token) = accounts::parse_git_credential_fill(&output.stdout)
+                && let Ok(parsed) = git::server_from_setting(Some(&web))
             {
                 out.push(accounts::DiscoveredAccount {
-                    url: format!("{scheme}://{host_name}"),
-                    host: host_name,
+                    url: parsed.web,
+                    host: parsed.host,
                     source: "git-credential".into(),
                     token,
                 });
@@ -3440,7 +3668,71 @@ impl Gitlab {
                 "不是有效的 GitLab 合并请求链接。",
             ))
         })?;
-        let server = accounts::resolve_for_remote(remote).map_err(Error::from)?;
+        let server = match accounts::resolve_for_remote(&remote).map_err(Error::from)? {
+            Some(bound) => bound,
+            None => {
+                let Some(choice) = host::pick(
+                    &format!(
+                        "{} {}",
+                        t(
+                            "No GitLab account configured for",
+                            "尚未配置此 GitLab 服务器的账号：",
+                        ),
+                        remote.web
+                    ),
+                    &[
+                        PickItem::new(
+                            "add",
+                            &format!(
+                                "{} {}",
+                                t("Add GitLab account for", "为此服务器添加 GitLab 账号："),
+                                remote.web
+                            ),
+                        ),
+                        PickItem::new(
+                            "anonymous",
+                            t(
+                                "Open without credentials (public project)",
+                                "无凭证打开（仅限公开项目）",
+                            ),
+                        ),
+                    ],
+                )?
+                .filter(|c| !c.is_empty()) else {
+                    return Ok(None);
+                };
+                match choice.as_str() {
+                    "add" => {
+                        let Some(token) = host::input(
+                            &format!(
+                                "{} {}",
+                                t(
+                                    "Personal Access Token (api, read_user) for",
+                                    "输入个人访问令牌（api, read_user）用于",
+                                ),
+                                remote.web
+                            ),
+                            None,
+                        )?
+                        .filter(|s| !s.trim().is_empty()) else {
+                            return Ok(None);
+                        };
+                        accounts::add_account(&remote.web, Some(&remote.host), token.trim())
+                            .map_err(Error::from)?;
+                        accounts::resolve_for_remote(&remote)
+                            .map_err(Error::from)?
+                            .ok_or_else(|| {
+                                Error::from(t(
+                                    "Failed to bind credentials for this GitLab server.",
+                                    "无法为此 GitLab 服务器绑定凭证。",
+                                ))
+                            })?
+                    }
+                    "anonymous" => ResolvedServer::unauthenticated(remote),
+                    _ => return Ok(None),
+                }
+            }
+        };
         let meta = api::project(&server, &server.remote.project).map_err(Error::from)?;
         let mr = api::merge_request(&server, meta.id, iid).map_err(Error::from)?;
         let (refs, changes) = api::mr_changes(&server, meta.id, iid).map_err(Error::from)?;
@@ -4522,7 +4814,8 @@ impl Gitlab {
             verifier,
         )
         .map_err(Error::from)?;
-        host::secret_set(&server.secret_name, &token).map_err(explain_and_guide)?;
+        accounts::add_account(&server.remote.web, Some(&server.label), &token)
+            .map_err(Error::from)?;
         self.repos = None;
         self.meta_cache.clear();
         host::notify(
@@ -4538,6 +4831,7 @@ impl Gitlab {
     fn refresh_status(&mut self, ctx: &Invocation) {
         let Ok(work) = work(ctx) else {
             let _ = host::set_context("isGitLabRepo", ContextValue::Flag(false));
+            self.maybe_prompt_detected_remote(ctx);
             return;
         };
         let _ = host::set_context("isGitLabRepo", ContextValue::Flag(true));
@@ -6057,5 +6351,148 @@ mod tests {
             .unwrap();
         assert!(res.contains("saved_as_pending_draft"));
         assert!(res.contains("301"));
+    }
+
+    #[test]
+    fn detects_unconfigured_self_managed_remote_and_skips_github() {
+        let _host = host();
+        assert!(
+            accounts::detect_unconfigured_remote(&[(
+                "origin".into(),
+                "https://github.com/org/repo.git".into()
+            )])
+            .is_none()
+        );
+        let (_, detected) = accounts::detect_unconfigured_remote(&[(
+            "origin".into(),
+            "git@gitlab.company.internal:team/app.git".into(),
+        )])
+        .unwrap();
+        assert_eq!(detected.host, "gitlab.company.internal");
+        assert_eq!(detected.web, "https://gitlab.company.internal");
+    }
+
+    #[test]
+    fn extra_server_does_not_reuse_legacy_token_in_clone_picker() {
+        let host = host();
+        host.set_setting("server", "\"https://gitlab.com\"");
+        host.set_setting("extraServer", "\"https://git.corp.local\"");
+        host.on_fetch(|request| {
+            assert!(
+                request.url.starts_with("https://gitlab.com/api/v4/"),
+                "legacy token must never be sent to extraServer: {}",
+                request.url
+            );
+            assert_eq!(token_header(request), Some("test-token"));
+            Ok(respond(200, "[]"))
+        });
+        let mut plugin = Gitlab::default();
+        plugin
+            .handle(
+                CLONE_VIEW,
+                ViewEvent::Message(r#"{"op":"list"}"#.into()),
+                &host.invocation(),
+            )
+            .unwrap();
+        assert_eq!(host.requests().len(), 1);
+    }
+
+    #[test]
+    fn legacy_token_is_bound_to_exact_origin() {
+        let host = host();
+        host.set_setting("server", "\"https://gitlab.com\"");
+        let bound = accounts::default_server().unwrap();
+        assert!(bound.token_ready());
+
+        // Switching scheme, port, or host must NOT reuse the legacy token bound to https://gitlab.com
+        for other in [
+            "\"https://git.corp.local\"",
+            "\"http://gitlab.com\"",
+            "\"https://gitlab.com:8443\"",
+        ] {
+            host.set_setting("server", other);
+            let srv = accounts::default_server().unwrap();
+            assert!(
+                !srv.token_ready(),
+                "legacy token must not be ready for {other}"
+            );
+            assert!(api::project(&srv, "acme/app").is_err());
+        }
+        assert!(
+            host.requests().is_empty(),
+            "no HTTP request may be sent when legacy token origin does not match"
+        );
+    }
+
+    #[test]
+    fn resolve_for_remote_and_api_call_enforce_exact_origin_and_anonymous_reads() {
+        let host = host();
+        host.set_setting("server", "\"https://gitlab.com\"");
+        // Bind legacy token to https://gitlab.com
+        assert!(accounts::default_server().unwrap().token_ready());
+
+        // Different host, scheme, or port must not receive a bound credential
+        for url in [
+            "https://git.corp.local/team/app/-/merge_requests/1",
+            "http://gitlab.com/team/app/-/merge_requests/1",
+            "https://gitlab.com:8443/team/app/-/merge_requests/1",
+        ] {
+            let (remote, _) = git::parse_mr_url(url).unwrap();
+            assert!(
+                accounts::resolve_for_remote(&remote).unwrap().is_none(),
+                "unbound origin {url} must return None"
+            );
+        }
+
+        // Exact origin match (including explicit default :443) resolves cleanly
+        let (same, _) =
+            git::parse_mr_url("https://gitlab.com:443/team/app/-/merge_requests/1").unwrap();
+        assert!(accounts::resolve_for_remote(&same).unwrap().is_some());
+
+        // Mismatched TokenBinding is rejected at the api::call boundary without network I/O
+        let (other_remote, _) =
+            git::parse_mr_url("https://git.corp.local/team/app/-/merge_requests/1").unwrap();
+        let forged = ResolvedServer {
+            remote: other_remote.clone(),
+            auth: accounts::ServerAuth::Bound(accounts::TokenBinding {
+                origin: "https://gitlab.com".into(),
+                secret_name: "token".into(),
+                placeholder: accounts::DEFAULT_TOKEN_PLACEHOLDER.into(),
+            }),
+            label: "forged".into(),
+        };
+        assert!(!forged.token_ready());
+        assert!(api::project(&forged, "team/app").is_err());
+        assert!(host.requests().is_empty());
+
+        // Anonymous server omits PRIVATE-TOKEN on GET and refuses write requests
+        let anon = ResolvedServer::unauthenticated(other_remote);
+        host.on_fetch(|request| {
+            assert_eq!(
+                token_header(request),
+                None,
+                "anonymous request must omit PRIVATE-TOKEN"
+            );
+            Ok(respond(
+                200,
+                r#"{"id":7,"path_with_namespace":"team/app","default_branch":"main"}"#,
+            ))
+        });
+        assert_eq!(api::project(&anon, "team/app").unwrap().id, 7);
+        assert!(api::mark_all_todos_done(&anon).is_err());
+        assert_eq!(host.requests().len(), 1);
+    }
+
+    #[test]
+    fn accounts_separate_distinct_origins_on_same_host() {
+        let host = host();
+        host.set_secret("accounts/git-corp-local", "");
+        host.set_secret("accounts/git-corp-local-2", "");
+        let a1 = accounts::add_account("https://git.corp.local", Some("Main"), "tok-443").unwrap();
+        let a2 =
+            accounts::add_account("https://git.corp.local:8443", Some("Alt"), "tok-8443").unwrap();
+        assert_ne!(a1.id, a2.id);
+        assert_eq!(a1.web, "https://git.corp.local");
+        assert_eq!(a2.web, "https://git.corp.local:8443");
     }
 }

@@ -9,7 +9,7 @@ pub struct RemoteProject {
     pub web: String,
 }
 
-/// `https://host`, `http://host`, `git@host:group/repo.git`, or `ssh://git@host:2222/group/repo.git`.
+/// `https://host[:port]`, `http://host[:port]`, `git@host:group/repo.git`, or `ssh://git@host:2222/group/repo.git`.
 pub fn parse_remote(url: &str) -> Option<RemoteProject> {
     let url = url.trim().trim_end_matches('/');
     let url = url.strip_suffix(".git").unwrap_or(url);
@@ -18,14 +18,31 @@ pub fn parse_remote(url: &str) -> Option<RemoteProject> {
         return project(host, path, "https");
     }
     let (scheme, rest) = url.split_once("://")?;
-    if scheme != "https" && scheme != "http" && scheme != "ssh" {
+    let scheme_lower = scheme.to_ascii_lowercase();
+    if scheme_lower != "https" && scheme_lower != "http" && scheme_lower != "ssh" {
         return None;
     }
     let rest = rest.split('@').next_back()?;
     let (hostport, path) = rest.split_once('/')?;
-    let host = hostport.split(':').next()?;
-    let web_scheme = if scheme == "http" { "http" } else { "https" };
-    project(host, path, web_scheme)
+    if scheme_lower == "ssh" {
+        let host = hostport.split(':').next()?;
+        return project(host, path, "https");
+    }
+    let (_, host, web) = normalize_origin(&format!("{scheme_lower}://{hostport}"))?;
+    let path = path.trim().trim_matches('/');
+    if path.is_empty() || path.contains(' ') {
+        return None;
+    }
+    Some(RemoteProject {
+        host,
+        project: path.to_owned(),
+        web,
+    })
+}
+
+pub fn is_ssh_remote(url: &str) -> bool {
+    let trimmed = url.trim();
+    trimmed.starts_with("git@") || trimmed.to_ascii_lowercase().starts_with("ssh://")
 }
 
 fn project(host: &str, path: &str, scheme: &str) -> Option<RemoteProject> {
@@ -72,14 +89,8 @@ pub fn branch_url(web: &str, project: &str, branch: &str) -> String {
 pub fn parse_mr_url(url: &str) -> Option<(RemoteProject, u64)> {
     let trimmed = url.trim().split(['#', '?']).next()?;
     let (scheme, rest) = trimmed.split_once("://")?;
-    if scheme != "https" && scheme != "http" {
-        return None;
-    }
     let (hostport, path) = rest.split_once('/')?;
-    let host = hostport.split(':').next()?.trim().to_ascii_lowercase();
-    if host.is_empty() || hostport.contains('@') || hostport.contains(' ') {
-        return None;
-    }
+    let (_, host, web) = normalize_origin(&format!("{scheme}://{hostport}"))?;
     let (proj_path, mr_part) = path.split_once("/-/merge_requests/")?;
     let iid_str = mr_part.split('/').next()?;
     let iid = iid_str.parse::<u64>().ok()?;
@@ -91,7 +102,7 @@ pub fn parse_mr_url(url: &str) -> Option<(RemoteProject, u64)> {
         RemoteProject {
             host,
             project: proj_path.to_owned(),
-            web: format!("{scheme}://{hostport}"),
+            web,
         },
         iid,
     ))
@@ -206,6 +217,85 @@ pub fn encode_component(text: &str) -> String {
     out
 }
 
+/// Parses and normalizes an `http://` or `https://` origin into
+/// `(scheme, lowercase_host, canonical_origin)` where default ports (`:443` for https,
+/// `:80` for http) are omitted and non-default ports are preserved.
+pub fn normalize_origin(raw: &str) -> Option<(String, String, String)> {
+    let raw = raw.trim().trim_end_matches('/');
+    let (scheme, rest) = raw.split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme != "https" && scheme != "http" {
+        return None;
+    }
+    if rest.is_empty()
+        || rest.contains('/')
+        || rest.contains('@')
+        || rest.contains('?')
+        || rest.contains('#')
+        || rest.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return None;
+    }
+    let (host_raw, port_raw) = if let Some(after_open) = rest.strip_prefix('[') {
+        let (addr, tail) = after_open.split_once(']')?;
+        let host_bracketed = format!("[{}]", addr.to_ascii_lowercase());
+        if tail.is_empty() {
+            (host_bracketed, None)
+        } else if let Some(port_str) = tail.strip_prefix(':') {
+            (host_bracketed, Some(port_str))
+        } else {
+            return None;
+        }
+    } else if let Some((h, p)) = rest.rsplit_once(':') {
+        if h.contains(':') {
+            return None;
+        }
+        (h.trim_end_matches('.').to_ascii_lowercase(), Some(p))
+    } else {
+        (rest.trim_end_matches('.').to_ascii_lowercase(), None)
+    };
+    if host_raw.is_empty() || host_raw == "[]" {
+        return None;
+    }
+    let port = match port_raw {
+        None => None,
+        Some(p) => {
+            if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let num: u16 = p.parse().ok()?;
+            if num == 0 {
+                return None;
+            }
+            if (scheme == "https" && num == 443) || (scheme == "http" && num == 80) {
+                None
+            } else {
+                Some(num)
+            }
+        }
+    };
+    let canonical = match port {
+        Some(p) => format!("{scheme}://{host_raw}:{p}"),
+        None => format!("{scheme}://{host_raw}"),
+    };
+    Some((scheme, host_raw, canonical))
+}
+
+/// Returns `(scheme, host[:non-default-port])` for a canonical origin URL.
+pub fn origin_scheme_and_authority(web: &str) -> Option<(String, String)> {
+    let (scheme, _, canonical) = normalize_origin(web)?;
+    let authority = canonical.strip_prefix(&format!("{scheme}://"))?.to_owned();
+    Some((scheme, authority))
+}
+
+/// Exact origin equality (scheme, host, and port — treating default ports 443/80 as implicit).
+pub fn same_origin(a: &str, b: &str) -> bool {
+    matches!(
+        (normalize_origin(a), normalize_origin(b)),
+        (Some((_, _, ca)), Some((_, _, cb))) if ca == cb
+    )
+}
+
 /// The configured server, or gitlab.com when the setting is empty.
 pub fn server_from_setting(raw: Option<&str>) -> Result<RemoteProject, String> {
     let raw = raw.unwrap_or("").trim().trim_end_matches('/');
@@ -219,25 +309,18 @@ pub fn server_from_setting(raw: Option<&str>) -> Result<RemoteProject, String> {
     let (scheme, rest) = raw
         .split_once("://")
         .ok_or_else(|| "GitLab server must be an http or https URL".to_owned())?;
-    if scheme != "https" && scheme != "http" {
+    if !scheme.eq_ignore_ascii_case("https") && !scheme.eq_ignore_ascii_case("http") {
         return Err("GitLab server must be an http or https URL".into());
     }
     if rest.is_empty() || rest.contains('/') || rest.contains('@') || rest.contains(' ') {
         return Err("GitLab server must be a host, without a path or credentials".into());
     }
-    let host = rest
-        .split(':')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    if host.is_empty() {
-        return Err("GitLab server must name a host".into());
-    }
+    let (_, host, web) = normalize_origin(raw)
+        .ok_or_else(|| "GitLab server must name a valid host and optional port".to_owned())?;
     Ok(RemoteProject {
         host,
         project: String::new(),
-        web: format!("{scheme}://{rest}"),
+        web,
     })
 }
 
@@ -331,5 +414,12 @@ mod tests {
         );
         assert!(server_from_setting(Some("gitlab.example.com")).is_err());
         assert!(server_from_setting(Some("https://gitlab.example.com/extra")).is_err());
+        assert!(same_origin("https://gitlab.com:443", "https://GITLAB.COM"));
+        assert!(same_origin("http://git.local:80", "http://git.local"));
+        assert!(!same_origin("http://gitlab.com", "https://gitlab.com"));
+        assert!(!same_origin("https://git.local:8443", "https://git.local"));
+        let port_remote = parse_remote("https://git.local:8443/team/app.git").unwrap();
+        assert_eq!(port_remote.web, "https://git.local:8443");
+        assert_eq!(port_remote.host, "git.local");
     }
 }

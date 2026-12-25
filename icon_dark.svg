@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#29243A"/>
+      <stop offset="100%" stop-color="#171422"/>
+    </linearGradient>
+    <linearGradient id="core" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#EE5236"/>
+      <stop offset="100%" stop-color="#D4351C"/>
+    </linearGradient>
+    <linearGradient id="cheek" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#FF7833"/>
+      <stop offset="100%" stop-color="#EE5622"/>
+    </linearGradient>
+    <linearGradient id="wing" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#FFAE38"/>
+      <stop offset="100%" stop-color="#F78823"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#bg)"/>
+  <rect x="2.5" y="2.5" width="59" height="59" rx="13.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.12"/>
+  <!-- Ears -->
+  <polygon fill="url(#core)" points="18,14 24,28 14,28"/>
+  <polygon fill="url(#core)" points="46,14 50,28 40,28"/>
+  <!-- Outer wings -->
+  <polygon fill="url(#wing)" points="14,28 10,36 32,51"/>
+  <polygon fill="url(#wing)" points="50,28 54,36 32,51"/>
+  <!-- Inner cheeks -->
+  <polygon fill="url(#cheek)" points="14,28 24,28 32,51"/>
+  <polygon fill="url(#cheek)" points="40,28 50,28 32,51"/>
+  <!-- Center facet -->
+  <polygon fill="url(#core)" points="24,28 40,28 32,51"/>
+</svg>

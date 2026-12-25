@@ -78,6 +78,8 @@
   "GitLab: Create Access Token": "GitLab: 创建访问令牌",
   "GitLab: Manage Accounts": "GitLab: 管理账号",
   "GitLab: Import Accounts from Machine Credentials": "GitLab: 从本机凭证导入账号",
+  "GitLab: Auto-Configure Current Project's GitLab Server": "GitLab: 自动配置当前项目的 GitLab 服务器",
+  "GitLab: Dismiss Auto-Configure Prompt": "GitLab: 忽略自动配置提示",
   "GitLab: Open Settings": "GitLab: 打开设置",
   "GitLab: Open Permissions": "GitLab: 打开权限设置",
   "GitLab: Show Merge Requests": "GitLab: 显示合并请求",
