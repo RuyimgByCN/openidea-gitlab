@@ -30,6 +30,8 @@ use openidea_plugin::search::{SearchItem, SearchPage, SearchProvider, SearchTarg
 use openidea_plugin::views::{
     Body, Button, ListItem, TabBadge, TabPlacement, TreeItem, View, ViewEvent, Views, WebTab,
 };
+use openidea_plugin::hover::{Hover, HoverProvider};
+use openidea_plugin::providers::{CompletionItem, Providers};
 use openidea_plugin::{
     CommitDraft, ContentAction, ContentTab, ContentTabAction, ContentTabReply, ContextValue, Error,
     Event, EventKind, FileKind, HoverAction, HoverActions, Location, McpProvider,
@@ -142,7 +144,7 @@ impl Default for Gitlab {
     }
 }
 
-register_plugin!(Gitlab, views, commit_checks, search, hover_actions, mcp);
+register_plugin!(Gitlab, views, commit_checks, search, hover_actions, providers, hover, mcp);
 
 impl McpProvider for Gitlab {
     fn call(&mut self, tool: &str, arguments: &str, ctx: &Invocation) -> Result<String, Error> {
@@ -328,6 +330,103 @@ impl McpProvider for Gitlab {
                 }))
                 .map_err(|e| Error::Failed(e.to_string()))
             }
+            "get_mr_pipeline_summary" => {
+                let iid = match args.get("iid").and_then(Value::as_u64) {
+                    Some(iid) => iid,
+                    None => {
+                        let branch = work.branch.as_deref().ok_or_else(|| {
+                            Error::from("No iid provided and no active Git branch.")
+                        })?;
+                        let mrs = api::merge_requests(
+                            &work.server,
+                            meta.id,
+                            "opened",
+                            None,
+                            Some(branch),
+                        )
+                        .map_err(Error::from)?;
+                        mrs.first()
+                            .map(|m| m.iid)
+                            .ok_or_else(|| Error::NotFound(format!("No open MR for branch {branch}")))?
+                    }
+                };
+                let mr = api::merge_request(&work.server, meta.id, iid).map_err(Error::from)?;
+                let approvals = api::mr_approvals(&work.server, meta.id, iid).ok();
+                let pipes =
+                    api::pipelines(&work.server, meta.id, Some(&mr.source)).unwrap_or_default();
+                let latest_pipeline = pipes.first().cloned();
+                let (failed_jobs, test_report) = if let Some(ref pipe) = latest_pipeline {
+                    let jobs = api::pipeline_jobs(&work.server, meta.id, pipe.id)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|j| j.status == "failed")
+                        .collect::<Vec<_>>();
+                    let report = api::pipeline_test_report(&work.server, meta.id, pipe.id).ok();
+                    (jobs, report)
+                } else {
+                    (Vec::new(), None)
+                };
+                serde_json::to_string_pretty(&json!({
+                    "iid": mr.iid,
+                    "title": mr.title,
+                    "state": mr.state,
+                    "blocking_reasons": mr.blocking_reasons(),
+                    "approvals": approvals,
+                    "latest_pipeline": latest_pipeline,
+                    "failed_jobs": failed_jobs,
+                    "test_report": test_report,
+                }))
+                .map_err(|e| Error::Failed(e.to_string()))
+            }
+            "list_unresolved_threads" => {
+                let iid = match args.get("iid").and_then(Value::as_u64) {
+                    Some(iid) => iid,
+                    None => {
+                        let branch = work.branch.as_deref().ok_or_else(|| {
+                            Error::from("No iid provided and no active Git branch.")
+                        })?;
+                        let mrs = api::merge_requests(
+                            &work.server,
+                            meta.id,
+                            "opened",
+                            None,
+                            Some(branch),
+                        )
+                        .map_err(Error::from)?;
+                        mrs.first()
+                            .map(|m| m.iid)
+                            .ok_or_else(|| Error::NotFound(format!("No open MR for branch {branch}")))?
+                    }
+                };
+                let discussions =
+                    api::mr_discussions(&work.server, meta.id, iid).map_err(Error::from)?;
+                let unresolved: Vec<Value> = discussions
+                    .into_iter()
+                    .filter(|d| {
+                        d.notes.iter().any(|n| n.resolvable)
+                            && d.notes.iter().filter(|n| n.resolvable).any(|n| !n.resolved)
+                    })
+                    .map(|d| {
+                        let pos = d.notes.first().and_then(|n| n.position.as_ref());
+                        json!({
+                            "discussion_id": d.id,
+                            "file": pos.and_then(|p| p.new_path.as_deref().or(p.old_path.as_deref())),
+                            "line": pos.and_then(|p| p.new_line.or(p.old_line)),
+                            "notes": d.notes.iter().map(|n| json!({
+                                "author": n.author,
+                                "body": n.body,
+                                "resolved": n.resolved,
+                            })).collect::<Vec<_>>(),
+                        })
+                    })
+                    .collect();
+                serde_json::to_string_pretty(&json!({
+                    "mr_iid": iid,
+                    "unresolved_count": unresolved.len(),
+                    "threads": unresolved,
+                }))
+                .map_err(|e| Error::Failed(e.to_string()))
+            }
             _ => Err(Error::NotFound(format!("mcp tool {tool}"))),
         }
     }
@@ -442,6 +541,35 @@ impl SearchProvider for Gitlab {
 impl HoverActions for Gitlab {
     fn hover_actions(&mut self, doc: &openidea_plugin::providers::Document) -> Vec<HoverAction> {
         editor_extras::ci_hover_actions(&doc.path, &doc.text)
+    }
+}
+
+impl Providers for Gitlab {
+    fn completion(
+        &mut self,
+        doc: &openidea_plugin::providers::Document,
+        at: Position,
+        _trigger: Option<&str>,
+    ) -> Vec<CompletionItem> {
+        editor_extras::ci_completions(&doc.path, &doc.text, at)
+    }
+
+    fn definition(
+        &mut self,
+        doc: &openidea_plugin::providers::Document,
+        at: Position,
+    ) -> Vec<Location> {
+        editor_extras::ci_definition(&doc.path, &doc.text, at)
+    }
+}
+
+impl HoverProvider for Gitlab {
+    fn hover(
+        &mut self,
+        doc: &openidea_plugin::providers::Document,
+        at: Position,
+    ) -> Option<Hover> {
+        editor_extras::ci_hover(&doc.path, &doc.text, at)
     }
 }
 
@@ -578,6 +706,12 @@ impl Plugin for Gitlab {
             "configure-detected-server" => self.configure_detected_server(ctx, arg),
             "test-connection" => self.test_connection(),
             "bind-legacy-token" => self.bind_legacy_token(ctx),
+            "open-line-mr" => self.open_line_mr(ctx),
+            "view-pipeline-test-report" => self.view_pipeline_test_report(ctx, arg),
+            "manage-ci-variables" => self.manage_ci_variables(ctx),
+            "show-protected-branches" => self.show_protected_branches(ctx),
+            "create-mr-from-issue" => self.create_mr_from_issue(ctx, arg),
+            "browse-wiki" => self.browse_wiki(ctx),
             "dismiss-server-prompt" => {
                 if let Some(host_name) = arg {
                     accounts::dismiss_autoconfig(host_name);
@@ -1027,14 +1161,10 @@ impl Gitlab {
         let mut links = HashMap::new();
         for mr in mrs {
             let key = format!("mr:{}", mr.iid);
-            let mut parts = Vec::new();
-            if mr.draft {
-                parts.push(t("draft", "草稿").to_owned());
-            }
-            if mr.has_conflicts {
-                parts.push(t("conflicts", "冲突").to_owned());
-            }
-            if let Some(ci) = &mr.pipeline_status {
+            let mut parts = mr.blocking_reasons();
+            if let Some(ci) = &mr.pipeline_status
+                && !parts.iter().any(|p| p.starts_with("CI"))
+            {
                 parts.push(format!("CI:{ci}"));
             }
             parts.push(format!("{} → {}", mr.source, mr.target));
@@ -2261,12 +2391,54 @@ impl Gitlab {
         if !meta.default_branch.is_empty() && !branches.contains(&meta.default_branch) {
             branches.insert(0, meta.default_branch.clone());
         }
-        let (members, _) = api::search_members(&work.server, meta.id, "", 1).unwrap_or_default();
+        let (mut members, _) =
+            api::search_members(&work.server, meta.id, "", 1).unwrap_or_default();
         let (labels, _) = api::search_labels(&work.server, meta.id, "", 1).unwrap_or_default();
         let mut templates = Vec::new();
         let mut suggested_title = String::new();
         let mut needs_push = false;
         if let Some(project) = ctx.project() {
+            let codeowners_content = [".gitlab/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"]
+                .iter()
+                .find_map(|p| project.read_file(p).ok());
+            if let Some(co) = codeowners_content {
+                let mut changed_paths = Vec::new();
+                if let Ok(out) = project.run_process(
+                    "git",
+                    &[
+                        "diff".into(),
+                        "--name-only".into(),
+                        format!("{}...HEAD", meta.default_branch),
+                    ],
+                    None,
+                ) && out.status == Some(0)
+                {
+                    changed_paths.extend(
+                        out.stdout
+                            .lines()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned),
+                    );
+                }
+                if changed_paths.is_empty()
+                    && let Some(ref f) = work.file
+                {
+                    changed_paths.push(f.relative.clone());
+                }
+                let codeowner_usernames = editor_extras::parse_codeowners(&co, &changed_paths);
+                if !codeowner_usernames.is_empty() {
+                    for m in &mut members {
+                        if codeowner_usernames
+                            .iter()
+                            .any(|u| u.eq_ignore_ascii_case(&m.username))
+                        {
+                            m.name = format!("{} (CODEOWNER)", m.name);
+                        }
+                    }
+                    members.sort_by_key(|m| !m.name.ends_with("(CODEOWNER)"));
+                }
+            }
             if let Ok(paths) = project.find_files(".gitlab/merge_request_templates/*.md", 30) {
                 for p in paths {
                     if let Ok(content) = project.read_file(&p) {
@@ -5159,6 +5331,364 @@ impl Gitlab {
         Ok(())
     }
 
+    // ─── v0.4.0 Commands: Line Blame → MR, Test Report, CI Vars, Protected Branches, Issue → MR, Wiki ─
+
+    fn open_line_mr(&mut self, ctx: &Invocation) -> Result<Option<String>, Error> {
+        let work = work(ctx)?;
+        let file = work.file.as_ref().ok_or_else(|| {
+            Error::from(t(
+                "Focus a file line in the editor first.",
+                "请先在编辑器中定位到代码行。",
+            ))
+        })?;
+        if file.directory {
+            return Err(t(
+                "Focus a file line in the editor first.",
+                "请先在编辑器中定位到代码行。",
+            )
+            .into());
+        }
+        let line = file.start.unwrap_or(1).max(1);
+        let project = ctx
+            .project()
+            .ok_or_else(|| Error::from(t("Open a project first.", "请先打开一个项目。")))?;
+        let out = project
+            .run_process(
+                "git",
+                &[
+                    "log".into(),
+                    "-n".into(),
+                    "1".into(),
+                    format!("-L{line},{line}:{}", file.relative),
+                    "--format=%H".into(),
+                    "--no-patch".into(),
+                ],
+                None,
+            )
+            .map_err(explain_and_guide)?;
+        let sha = out
+            .stdout
+            .lines()
+            .map(str::trim)
+            .find(|l| l.len() >= 7 && l.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or_else(|| {
+                Error::from(t(
+                    "Could not find a committed Git SHA for this line.",
+                    "未找到该代码行对应的已提交 Git Commit。",
+                ))
+            })?;
+        let meta = self.get_meta(&work)?;
+        let mrs = api::commit_merge_requests(&work.server, meta.id, sha).map_err(Error::from)?;
+        if mrs.is_empty() {
+            let msg = format!(
+                "{} {}",
+                t("No GitLab merge request found for commit", "未找到该提交关联的合并请求："),
+                &sha[..sha.len().min(8)]
+            );
+            host::notify(NotificationLevel::Info, "GitLab", &msg);
+            return Ok(Some(msg));
+        }
+        let iid = if mrs.len() == 1 {
+            mrs[0].iid
+        } else {
+            let items: Vec<_> = mrs
+                .iter()
+                .map(|m| PickItem::new(&m.iid.to_string(), &format!("!{} {}", m.iid, m.title)))
+                .collect();
+            let Some(chosen) = host::pick(
+                t("Merge requests containing this line", "包含此代码行的合并请求"),
+                &items,
+            )? else {
+                return Ok(None);
+            };
+            chosen
+                .parse::<u64>()
+                .map_err(|_| Error::from("Invalid merge request selection"))?
+        };
+        self.open_mr_detail_tab(ctx, iid)?;
+        Ok(Some(format!("!{iid}")))
+    }
+
+    fn view_pipeline_test_report(
+        &mut self,
+        ctx: &Invocation,
+        arg: Option<&str>,
+    ) -> Result<Option<String>, Error> {
+        let work = work(ctx)?;
+        let meta = self.get_meta(&work)?;
+        let pipeline_id = match arg.and_then(|s| s.strip_prefix("pipe:").unwrap_or(s).parse::<u64>().ok()) {
+            Some(id) => id,
+            None => {
+                let pipes =
+                    api::pipelines(&work.server, meta.id, work.branch.as_deref()).map_err(Error::from)?;
+                pipes
+                    .first()
+                    .map(|p| p.id)
+                    .ok_or_else(|| Error::from(t("No pipeline found.", "未找到流水线。")))?
+            }
+        };
+        let report = api::pipeline_test_report(&work.server, meta.id, pipeline_id).map_err(Error::from)?;
+        if report.failures.is_empty() {
+            let msg = format!(
+                "Pipeline #{pipeline_id}: {} passed, {} failed, {} skipped (total {})",
+                report.success_count, report.failed_count, report.skipped_count, report.total_count
+            );
+            host::notify(NotificationLevel::Info, "GitLab", &msg);
+            return Ok(Some(msg));
+        }
+        let mut md = format!(
+            "# Pipeline #{pipeline_id} Test Report\n\n\
+             - Total: **{}** | Passed: **{}** | Failed: **{}** | Errors: **{}** | Skipped: **{}**\n\n\
+             ## Failed Test Cases\n\n",
+            report.total_count,
+            report.success_count,
+            report.failed_count,
+            report.error_count,
+            report.skipped_count
+        );
+        for fail in &report.failures {
+            md.push_str(&format!("### {} — `{}`\n", fail.suite, fail.name));
+            if !fail.classname.is_empty() || !fail.file.is_empty() {
+                md.push_str(&format!("- Location: `{}` `{}`\n", fail.classname, fail.file));
+            }
+            if !fail.system_output.is_empty() {
+                md.push_str(&format!(
+                    "\n```text\n{}\n```\n\n",
+                    api::strip_ansi(&fail.system_output)
+                ));
+            }
+        }
+        let _ = host::open_content_tab(&ContentTab {
+            key: format!("gitlab-test-report-{pipeline_id}"),
+            title: format!("Test Report #{pipeline_id}"),
+            file_name: Some(format!("test-report-{pipeline_id}.md")),
+            language: Some("markdown".into()),
+            content: md,
+            read_only: true,
+            actions: Vec::new(),
+        });
+        Ok(Some(format!("{} failures", report.failures.len())))
+    }
+
+    fn manage_ci_variables(&mut self, ctx: &Invocation) -> Result<Option<String>, Error> {
+        let work = work(ctx)?;
+        let meta = self.get_meta(&work)?;
+        let vars = api::ci_variables(&work.server, meta.id).map_err(Error::from)?;
+        let mut items = vec![PickItem::new(
+            "__add__",
+            t("+ Add new CI/CD variable…", "+ 新增 CI/CD 变量…"),
+        )];
+        for v in &vars {
+            let mut flags = vec![format!("env:{}", v.environment_scope)];
+            if v.protected {
+                flags.push("protected".into());
+            }
+            if v.masked {
+                flags.push("masked".into());
+            }
+            items.push(PickItem::new(&v.key, &v.key).description(&flags.join(" · ")));
+        }
+        let Some(choice) = host::pick(t("GitLab CI/CD Variables", "GitLab CI/CD 变量"), &items)? else {
+            return Ok(None);
+        };
+        let (key, exists, default_env, default_protected, default_masked) = if choice == "__add__" {
+            let Some(k) = host::input(t("Variable key (e.g. API_URL)", "变量名（如 API_URL）"), None)?
+                .filter(|s| !s.trim().is_empty())
+            else {
+                return Ok(None);
+            };
+            (k.trim().to_owned(), false, "*".to_owned(), false, true)
+        } else {
+            let existing = vars.iter().find(|v| v.key == choice);
+            (
+                choice,
+                true,
+                existing.map(|v| v.environment_scope.clone()).unwrap_or_else(|| "*".into()),
+                existing.is_some_and(|v| v.protected),
+                existing.is_some_and(|v| v.masked),
+            )
+        };
+        let Some(val) = host::input(
+            &format!("{} {key}", t("New value for", "输入变量新值：")),
+            None,
+        )?
+        .filter(|s| !s.is_empty()) else {
+            return Ok(None);
+        };
+        let env_scope = host::input(
+            t("Environment scope (default *)", "环境范围（默认 *）"),
+            Some(&default_env),
+        )?
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "*".into());
+        api::upsert_ci_variable(
+            &work.server,
+            meta.id,
+            &key,
+            &val,
+            &env_scope,
+            default_protected,
+            default_masked,
+            exists,
+        )
+        .map_err(Error::from)?;
+        host::notify(
+            NotificationLevel::Info,
+            "GitLab",
+            &format!("{} {key} ({env_scope})", t("Saved CI/CD variable", "已保存 CI/CD 变量")),
+        );
+        Ok(Some(key))
+    }
+
+    fn show_protected_branches(&mut self, ctx: &Invocation) -> Result<Option<String>, Error> {
+        let work = work(ctx)?;
+        let meta = self.get_meta(&work)?;
+        let branches = api::protected_branches(&work.server, meta.id).map_err(Error::from)?;
+        if branches.is_empty() {
+            let msg = t("No protected branches configured.", "未配置分支保护规则。");
+            host::notify(NotificationLevel::Info, "GitLab", msg);
+            return Ok(Some(msg.into()));
+        }
+        let items: Vec<_> = branches
+            .iter()
+            .map(|b| {
+                let mut desc = format!("Push: {} · Merge: {}", b.push_access, b.merge_access);
+                if b.allow_force_push {
+                    desc.push_str(" · Force push allowed");
+                }
+                if b.code_owner_approval_required {
+                    desc.push_str(" · CODEOWNERS required");
+                }
+                PickItem::new(&b.name, &b.name).description(&desc)
+            })
+            .collect();
+        let _ = host::pick(t("Protected Branches", "受保护分支规则"), &items)?;
+        Ok(Some(format!("{} protected branches", branches.len())))
+    }
+
+    fn create_mr_from_issue(
+        &mut self,
+        ctx: &Invocation,
+        arg: Option<&str>,
+    ) -> Result<Option<String>, Error> {
+        let work = work(ctx)?;
+        let meta = self.get_meta(&work)?;
+        let iid = match arg.and_then(|s| s.strip_prefix("issue:").unwrap_or(s).parse::<u64>().ok()) {
+            Some(id) => id,
+            None => {
+                let issues = api::issues(&work.server, meta.id, "opened", None).map_err(Error::from)?;
+                if issues.is_empty() {
+                    return Err(t("No open issues found.", "没有打开的议题。").into());
+                }
+                let items: Vec<_> = issues
+                    .iter()
+                    .map(|i| PickItem::new(&i.iid.to_string(), &format!("#{} {}", i.iid, i.title)))
+                    .collect();
+                let Some(chosen) = host::pick(
+                    t("Select issue to create branch & Draft MR", "选择要创建分支与草稿 MR 的议题"),
+                    &items,
+                )? else {
+                    return Ok(None);
+                };
+                chosen
+                    .parse::<u64>()
+                    .map_err(|_| Error::from("Invalid issue selection"))?
+            }
+        };
+        let issue = api::issue(&work.server, meta.id, iid).map_err(Error::from)?;
+        let slug: String = issue
+            .title
+            .to_ascii_lowercase()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect::<String>()
+            .split('-')
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("-")
+            .chars()
+            .take(40)
+            .collect();
+        let default_branch_name = if slug.is_empty() {
+            format!("issue-{iid}")
+        } else {
+            format!("{iid}-{slug}")
+        };
+        let Some(branch_name) = host::input(
+            t("New branch name", "新分支名称"),
+            Some(&default_branch_name),
+        )?
+        .map(|s| s.trim().to_owned())
+        .filter(|s| git::safe_ref(s)) else {
+            return Ok(None);
+        };
+        api::create_branch(&work.server, meta.id, &branch_name, &meta.default_branch)
+            .map_err(Error::from)?;
+        let mr_title = format!("Draft: Resolve \"{}\"", issue.title);
+        let mr_desc = format!("Closes #{iid}");
+        let mr = api::create_merge_request(
+            &work.server,
+            meta.id,
+            &api::CreateMrOptions {
+                source: &branch_name,
+                target: &meta.default_branch,
+                title: &mr_title,
+                description: &mr_desc,
+                draft: true,
+                remove_source_branch: true,
+                squash: false,
+                assignee_ids: Vec::new(),
+                reviewer_ids: Vec::new(),
+                labels: issue.labels.clone(),
+            },
+        )
+        .map_err(Error::from)?;
+        let _ = git(ctx, &["fetch".into(), work.remote.clone(), branch_name.clone()]);
+        let _ = git(ctx, &["checkout".into(), branch_name.clone()]);
+        host::notify(
+            NotificationLevel::Info,
+            "GitLab",
+            &format!(
+                "{} !{} ({branch_name})",
+                t("Created Draft MR from issue", "已从议题创建草稿 MR"),
+                mr.iid
+            ),
+        );
+        host::refresh_view(MR_VIEW);
+        self.open_mr_detail_tab(ctx, mr.iid)?;
+        Ok(Some(format!("!{}", mr.iid)))
+    }
+
+    fn browse_wiki(&mut self, ctx: &Invocation) -> Result<Option<String>, Error> {
+        let work = work(ctx)?;
+        let meta = self.get_meta(&work)?;
+        let pages = api::wiki_pages(&work.server, meta.id).map_err(Error::from)?;
+        if pages.is_empty() {
+            let msg = t("No Wiki pages found in this project.", "该项目暂无 Wiki 页面。");
+            host::notify(NotificationLevel::Info, "GitLab", msg);
+            return Ok(Some(msg.into()));
+        }
+        let items: Vec<_> = pages
+            .iter()
+            .map(|p| PickItem::new(&p.slug, &p.title).description(&p.slug))
+            .collect();
+        let Some(slug) = host::pick(t("GitLab Project Wiki", "GitLab 项目 Wiki"), &items)? else {
+            return Ok(None);
+        };
+        let page = api::wiki_page(&work.server, meta.id, &slug).map_err(Error::from)?;
+        let _ = host::open_content_tab(&ContentTab {
+            key: format!("gitlab-wiki-{}", page.slug),
+            title: format!("Wiki: {}", page.title),
+            file_name: Some(format!("{}.md", page.slug)),
+            language: Some("markdown".into()),
+            content: page.content,
+            read_only: true,
+            actions: Vec::new(),
+        });
+        Ok(Some(page.slug))
+    }
+
     fn refresh_status(&mut self, ctx: &Invocation) {
         let Ok(work) = work(ctx) else {
             let _ = host::set_context("isGitLabRepo", ContextValue::Flag(false));
@@ -7076,5 +7606,57 @@ mod tests {
         assert_eq!(host.requests().len(), 1);
         assert_eq!(accounts::load_accounts().len(), 1);
         assert_eq!(accounts::load_accounts()[0].web, "https://gitlab.com");
+    }
+
+    #[test]
+    fn mr_blocking_reasons_and_new_mcp_tools_work() {
+        let host = host();
+        gitlab_remote(&host);
+        host.on_fetch(|request| {
+            if request.url.ends_with("/projects/acme%2Fapp") {
+                Ok(respond(
+                    200,
+                    r#"{"id":4,"path_with_namespace":"acme/app","default_branch":"main"}"#,
+                ))
+            } else if request.url.ends_with("/merge_requests/12") {
+                Ok(respond(
+                    200,
+                    r#"{"iid":12,"title":"Add feature","state":"opened","draft":true,"has_conflicts":true,"blocking_discussions_resolved":false,"detailed_merge_status":"not_approved","source_branch":"feat","target_branch":"main","web_url":"https://gitlab.com/acme/app/-/merge_requests/12","head_pipeline":{"status":"failed"}}"#,
+                ))
+            } else if request.url.ends_with("/merge_requests/12/approvals") {
+                Ok(respond(200, r#"{"approvals_required":2,"approvals_left":1,"approved_by":[{"user":{"username":"bob"}}]}"#))
+            } else if request.url.contains("/pipelines?") && request.url.contains("ref=feat") {
+                Ok(respond(200, r#"[{"id":88,"status":"failed","ref":"feat","sha":"abc","web_url":"https://gitlab.com/acme/app/-/pipelines/88"}]"#))
+            } else if request.url.ends_with("/pipelines/88/jobs?per_page=100") {
+                Ok(respond(200, r#"[{"id":901,"name":"unit_test","stage":"test","status":"failed","web_url":"https://gitlab.com/acme/app/-/jobs/901"}]"#))
+            } else if request.url.ends_with("/pipelines/88/test_report") {
+                Ok(respond(200, r#"{"total_count":10,"success_count":9,"failed_count":1,"skipped_count":0,"error_count":0,"test_suites":[{"name":"cargo","test_cases":[{"status":"failed","classname":"auth","name":"test_token","file":"src/auth.rs","system_output":"assertion failed"}]}]}"#))
+            } else if request.url.ends_with("/merge_requests/12/discussions?per_page=100") {
+                Ok(respond(200, r#"[{"id":"disc1","notes":[{"id":1,"body":"Fix edge case","author":{"name":"Bob"},"resolvable":true,"resolved":false,"position":{"new_path":"src/lib.rs","new_line":42}}]}]"#))
+            } else {
+                Ok(respond(404, "{}"))
+            }
+        });
+        let mut plugin = Gitlab::default();
+        let summary_raw = plugin
+            .call("get_mr_pipeline_summary", r#"{"iid":12}"#, &host.invocation())
+            .unwrap();
+        let summary: Value = serde_json::from_str(&summary_raw).unwrap();
+        let blockers = summary["blocking_reasons"].as_array().unwrap();
+        assert!(blockers.iter().any(|b| b == "Draft"));
+        assert!(blockers.iter().any(|b| b == "Conflicts"));
+        assert!(blockers.iter().any(|b| b == "Unresolved discussions"));
+        assert!(blockers.iter().any(|b| b == "CI failed"));
+        assert!(blockers.iter().any(|b| b == "Approvals required"));
+        assert_eq!(summary["test_report"]["failed_count"], 1);
+        assert_eq!(summary["failed_jobs"][0]["name"], "unit_test");
+
+        let threads_raw = plugin
+            .call("list_unresolved_threads", r#"{"iid":12}"#, &host.invocation())
+            .unwrap();
+        let threads: Value = serde_json::from_str(&threads_raw).unwrap();
+        assert_eq!(threads["unresolved_count"], 1);
+        assert_eq!(threads["threads"][0]["file"], "src/lib.rs");
+        assert_eq!(threads["threads"][0]["line"], 42);
     }
 }

@@ -1,6 +1,6 @@
 id = "ruyimg.gitlab"
 name = "GitLab"
-version = "0.3.0"
+version = "0.4.0"
 description = "GitLab.com and self-managed GitLab in OpenIDEA. Supports multi-instance accounts, Get from Version Control, merge request inline code review, rich MR/Issue detail tabs, CI/CD pipeline job logs & polling, and Git Log / Branch menus."
 authors = ["RuyimgByCN"]
 license = "Apache-2.0"
@@ -195,8 +195,22 @@ inputSchema = "schemas/mcp_add_mr_draft_note.json"
 readOnly = false
 destructive = false
 
+[[contributes.mcpTools]]
+name = "get_mr_pipeline_summary"
+description = "Summarize a GitLab merge request's merge readiness blockers, approvals, latest pipeline status, failed jobs, and JUnit test failures."
+inputSchema = "schemas/mcp_get_mr_pipeline_summary.json"
+readOnly = true
+destructive = false
+
+[[contributes.mcpTools]]
+name = "list_unresolved_threads"
+description = "List all unresolved review discussion threads (file, line, author, body) on a GitLab merge request."
+inputSchema = "schemas/mcp_list_unresolved_threads.json"
+readOnly = true
+destructive = false
+
 [[contributes.providers]]
-kinds = ["hover-actions"]
+kinds = ["hover-actions", "completion", "definition", "hover"]
 languages = ["yaml"]
 
 [[contributes.fileTemplates]]
@@ -524,6 +538,30 @@ title = "GitLab: Test Connection"
 [[contributes.commands]]
 id = "bind-legacy-token"
 title = "GitLab: Confirm Legacy Token Server"
+
+[[contributes.commands]]
+id = "open-line-mr"
+title = "GitLab: Open Merge Request for Current Line"
+
+[[contributes.commands]]
+id = "view-pipeline-test-report"
+title = "GitLab: View Pipeline Test Report"
+
+[[contributes.commands]]
+id = "manage-ci-variables"
+title = "GitLab: Manage CI/CD Variables"
+
+[[contributes.commands]]
+id = "show-protected-branches"
+title = "GitLab: Show Protected Branches"
+
+[[contributes.commands]]
+id = "create-mr-from-issue"
+title = "GitLab: Create Branch & Draft MR from Issue"
+
+[[contributes.commands]]
+id = "browse-wiki"
+title = "GitLab: Browse Project Wiki"
 category = "GitLab"
 
 [[contributes.commands]]
@@ -573,6 +611,11 @@ command = "create-snippet"
 submenu = "GitLab"
 
 [[contributes.menus]]
+menu = "editor.context"
+command = "open-line-mr"
+submenu = "GitLab"
+
+[[contributes.menus]]
 menu = "projectView.context"
 command = "open-on-gitlab"
 submenu = "GitLab"
@@ -605,6 +648,22 @@ command = "lint-gitlab-ci"
 [[contributes.menus]]
 menu = "tools"
 command = "browse-snippets"
+
+[[contributes.menus]]
+menu = "tools"
+command = "browse-wiki"
+
+[[contributes.menus]]
+menu = "tools"
+command = "manage-ci-variables"
+
+[[contributes.menus]]
+menu = "tools"
+command = "show-protected-branches"
+
+[[contributes.menus]]
+menu = "tools"
+command = "view-pipeline-test-report"
 
 [[contributes.menus]]
 menu = "commit.message"

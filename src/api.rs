@@ -71,10 +71,99 @@ pub struct MergeRequest {
     pub assignees: Vec<String>,
     pub reviewers: Vec<String>,
     pub has_conflicts: bool,
+    pub blocking_discussions_resolved: bool,
+    pub detailed_merge_status: String,
     pub pipeline_status: Option<String>,
     pub diff_refs: Option<DiffRefs>,
     pub sha: String,
     pub updated_at: String,
+}
+
+impl MergeRequest {
+    /// Human-readable merge readiness blockers (empty when ready to merge).
+    pub fn blocking_reasons(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.state != "opened" {
+            return out;
+        }
+        if self.draft {
+            out.push("Draft".into());
+        }
+        if self.has_conflicts {
+            out.push("Conflicts".into());
+        }
+        if !self.blocking_discussions_resolved {
+            out.push("Unresolved discussions".into());
+        }
+        match self.pipeline_status.as_deref() {
+            Some("failed") => out.push("CI failed".into()),
+            Some("running" | "pending" | "created") => out.push("CI running".into()),
+            _ => {}
+        }
+        match self.detailed_merge_status.as_str() {
+            "not_approved" => out.push("Approvals required".into()),
+            "need_rebase" => out.push("Rebase required".into()),
+            "ci_must_pass" if !out.iter().any(|r| r.starts_with("CI")) => {
+                out.push("CI must pass".into());
+            }
+            "discussions_not_resolved" if !out.iter().any(|r| r.contains("discussions")) => {
+                out.push("Unresolved discussions".into());
+            }
+            "conflict" if !out.iter().any(|r| r == "Conflicts") => {
+                out.push("Conflicts".into());
+            }
+            "draft_status" if !out.iter().any(|r| r == "Draft") => {
+                out.push("Draft".into());
+            }
+            _ => {}
+        }
+        out
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TestCaseFailure {
+    pub suite: String,
+    pub classname: String,
+    pub name: String,
+    pub file: String,
+    pub system_output: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TestReport {
+    pub total_count: u64,
+    pub success_count: u64,
+    pub failed_count: u64,
+    pub skipped_count: u64,
+    pub error_count: u64,
+    pub failures: Vec<TestCaseFailure>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CiVariable {
+    pub key: String,
+    pub environment_scope: String,
+    pub protected: bool,
+    pub masked: bool,
+    pub variable_type: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProtectedBranch {
+    pub name: String,
+    pub push_access: String,
+    pub merge_access: String,
+    pub allow_force_push: bool,
+    pub code_owner_approval_required: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiPage {
+    pub slug: String,
+    pub title: String,
+    pub format: String,
+    pub content: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2078,6 +2167,15 @@ fn parse_one_merge_request(value: &Value) -> Option<MergeRequest> {
             .get("has_conflicts")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        blocking_discussions_resolved: value
+            .get("blocking_discussions_resolved")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        detailed_merge_status: value
+            .get("detailed_merge_status")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned(),
         pipeline_status: value
             .get("head_pipeline")
             .or_else(|| value.get("pipeline"))
@@ -2390,6 +2488,304 @@ pub fn current_user(server: &ResolvedServer) -> Result<(String, String), String>
         return Err("GitLab /user response did not include a username.".into());
     }
     Ok((username, name))
+}
+
+/// Fetches the JUnit test report for a pipeline (`GET /projects/:id/pipelines/:pipeline_id/test_report`).
+pub fn pipeline_test_report(
+    server: &ResolvedServer,
+    project_id: u64,
+    pipeline_id: u64,
+) -> Result<TestReport, String> {
+    let value = send(
+        server,
+        "GET",
+        &format!("/projects/{project_id}/pipelines/{pipeline_id}/test_report"),
+        None,
+    )?;
+    let mut failures = Vec::new();
+    if let Some(suites) = value.get("test_suites").and_then(Value::as_array) {
+        for suite in suites {
+            let suite_name = suite
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("suite")
+                .to_owned();
+            if let Some(cases) = suite.get("test_cases").and_then(Value::as_array) {
+                for case in cases {
+                    let status = case.get("status").and_then(Value::as_str).unwrap_or("");
+                    if status == "failed" || status == "error" {
+                        failures.push(TestCaseFailure {
+                            suite: suite_name.clone(),
+                            classname: case
+                                .get("classname")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_owned(),
+                            name: case
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .unwrap_or("test")
+                                .to_owned(),
+                            file: case
+                                .get("file")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_owned(),
+                            system_output: case
+                                .get("system_output")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_owned(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    Ok(TestReport {
+        total_count: value.get("total_count").and_then(Value::as_u64).unwrap_or(0),
+        success_count: value
+            .get("success_count")
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+        failed_count: value
+            .get("failed_count")
+            .and_then(Value::as_u64)
+            .unwrap_or(failures.len() as u64),
+        skipped_count: value
+            .get("skipped_count")
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+        error_count: value.get("error_count").and_then(Value::as_u64).unwrap_or(0),
+        failures,
+    })
+}
+
+/// Lists project CI/CD variables (metadata only; values are never displayed for masked variables).
+pub fn ci_variables(server: &ResolvedServer, project_id: u64) -> Result<Vec<CiVariable>, String> {
+    let value = send(
+        server,
+        "GET",
+        &format!("/projects/{project_id}/variables?per_page=100"),
+        None,
+    )?;
+    let Some(items) = value.as_array() else {
+        return Err("GitLab returned CI variables that are not a list".into());
+    };
+    Ok(items
+        .iter()
+        .filter_map(|v| {
+            Some(CiVariable {
+                key: v.get("key")?.as_str()?.to_owned(),
+                environment_scope: v
+                    .get("environment_scope")
+                    .and_then(Value::as_str)
+                    .unwrap_or("*")
+                    .to_owned(),
+                protected: v
+                    .get("protected")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                masked: v.get("masked").and_then(Value::as_bool).unwrap_or(false),
+                variable_type: v
+                    .get("variable_type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("env_var")
+                    .to_owned(),
+            })
+        })
+        .collect())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn upsert_ci_variable(
+    server: &ResolvedServer,
+    project_id: u64,
+    key: &str,
+    value: &str,
+    environment_scope: &str,
+    protected: bool,
+    masked: bool,
+    exists: bool,
+) -> Result<(), String> {
+    let body = json!({
+        "key": key,
+        "value": value,
+        "environment_scope": environment_scope,
+        "protected": protected,
+        "masked": masked,
+    })
+    .to_string();
+    let (method, path) = if exists {
+        (
+            "PUT",
+            format!(
+                "/projects/{project_id}/variables/{}",
+                git::encode_component(key)
+            ),
+        )
+    } else {
+        ("POST", format!("/projects/{project_id}/variables"))
+    };
+    let _ = send(server, method, &path, Some(body.into_bytes()))?;
+    Ok(())
+}
+
+/// Lists protected branch rules for a project (`GET /projects/:id/protected_branches`).
+pub fn protected_branches(
+    server: &ResolvedServer,
+    project_id: u64,
+) -> Result<Vec<ProtectedBranch>, String> {
+    let value = send(
+        server,
+        "GET",
+        &format!("/projects/{project_id}/protected_branches?per_page=100"),
+        None,
+    )?;
+    let Some(items) = value.as_array() else {
+        return Err("GitLab returned protected branches that are not a list".into());
+    };
+    let describe_levels = |v: &Value, field: &str| -> String {
+        v.get(field)
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|item| {
+                        item.get("access_level_description")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                            .or_else(|| {
+                                item.get("access_level")
+                                    .and_then(Value::as_u64)
+                                    .map(|lvl| match lvl {
+                                        0 => "No one".into(),
+                                        30 => "Developers + Maintainers".into(),
+                                        40 => "Maintainers".into(),
+                                        60 => "Admins".into(),
+                                        other => format!("Level {other}"),
+                                    })
+                            })
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Default".into())
+    };
+    Ok(items
+        .iter()
+        .filter_map(|v| {
+            Some(ProtectedBranch {
+                name: v.get("name")?.as_str()?.to_owned(),
+                push_access: describe_levels(v, "push_access_levels"),
+                merge_access: describe_levels(v, "merge_access_levels"),
+                allow_force_push: v
+                    .get("allow_force_push")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                code_owner_approval_required: v
+                    .get("code_owner_approval_required")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            })
+        })
+        .collect())
+}
+
+/// Lists project Wiki pages (`GET /projects/:id/wikis?with_content=0`).
+pub fn wiki_pages(server: &ResolvedServer, project_id: u64) -> Result<Vec<WikiPage>, String> {
+    let value = send(
+        server,
+        "GET",
+        &format!("/projects/{project_id}/wikis?with_content=0"),
+        None,
+    )?;
+    let Some(items) = value.as_array() else {
+        return Err("GitLab returned wiki pages that are not a list".into());
+    };
+    Ok(items
+        .iter()
+        .filter_map(|v| {
+            Some(WikiPage {
+                slug: v.get("slug")?.as_str()?.to_owned(),
+                title: v
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                format: v
+                    .get("format")
+                    .and_then(Value::as_str)
+                    .unwrap_or("markdown")
+                    .to_owned(),
+                content: v
+                    .get("content")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+            })
+        })
+        .collect())
+}
+
+/// Fetches a single Wiki page with content (`GET /projects/:id/wikis/:slug`).
+pub fn wiki_page(
+    server: &ResolvedServer,
+    project_id: u64,
+    slug: &str,
+) -> Result<WikiPage, String> {
+    let value = send(
+        server,
+        "GET",
+        &format!(
+            "/projects/{project_id}/wikis/{}",
+            git::encode_component(slug)
+        ),
+        None,
+    )?;
+    Ok(WikiPage {
+        slug: value
+            .get("slug")
+            .and_then(Value::as_str)
+            .unwrap_or(slug)
+            .to_owned(),
+        title: value
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or(slug)
+            .to_owned(),
+        format: value
+            .get("format")
+            .and_then(Value::as_str)
+            .unwrap_or("markdown")
+            .to_owned(),
+        content: value
+            .get("content")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned(),
+    })
+}
+
+/// Creates a new branch on GitLab (`POST /projects/:id/repository/branches`).
+pub fn create_branch(
+    server: &ResolvedServer,
+    project_id: u64,
+    branch: &str,
+    from_ref: &str,
+) -> Result<(), String> {
+    let body = json!({
+        "branch": branch,
+        "ref": from_ref,
+    })
+    .to_string();
+    let _ = send(
+        server,
+        "POST",
+        &format!("/projects/{project_id}/repository/branches"),
+        Some(body.into_bytes()),
+    )?;
+    Ok(())
 }
 
 fn next_page(headers: &[(String, String)]) -> Option<String> {
