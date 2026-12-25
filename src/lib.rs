@@ -5103,32 +5103,27 @@ impl Gitlab {
         }
         let loopback = host::begin_loopback_port("/callback", 19471).map_err(explain_and_guide)?;
         let redirect_uri = loopback.redirect_uri();
-        let verifier = "openidea-gitlab-pkce-verifier-0123456789abcdef";
+        let (verifier, challenge, state) = generate_oauth_pkce_and_state()?;
         let auth_url = format!(
-            "{}/oauth/authorize?client_id={}&redirect_uri={}&response_type=code&scope=api+read_user&code_challenge={}&code_challenge_method=plain",
+            "{}/oauth/authorize?client_id={}&redirect_uri={}&response_type=code&scope=api+read_user&state={}&code_challenge={}&code_challenge_method=S256",
             server.remote.web,
             git::encode_component(&client_id),
             git::encode_component(&redirect_uri),
-            git::encode_component(verifier),
+            git::encode_component(&state),
+            git::encode_component(&challenge),
         );
         host::open_url(&auth_url)?;
         let Some(callback_query) = loopback.wait(120_000).map_err(explain_and_guide)? else {
             return Err(t("OAuth login timed out.", "OAuth 登录超时。").into());
         };
-        let code = extract_query_param(&callback_query, "code")
-            .ok_or_else(|| Error::from(t("OAuth callback did not contain a code.", "OAuth 回调未包含授权码。")))?;
-        let token = api::exchange_oauth_code(
-            &server.remote.web,
+        self.complete_oauth_callback(
+            &server,
             &client_id,
-            &code,
             &redirect_uri,
-            verifier,
-        )
-        .map_err(Error::from)?;
-        accounts::add_account(&server.remote.web, Some(&server.label), &token)
-            .map_err(Error::from)?;
-        self.repos = None;
-        self.meta_cache.clear();
+            &verifier,
+            &state,
+            &callback_query,
+        )?;
         host::notify(
             NotificationLevel::Info,
             "GitLab",
@@ -5137,6 +5132,31 @@ impl Gitlab {
         host::refresh_view(MR_VIEW);
         host::refresh_view(TODO_VIEW);
         Ok(None)
+    }
+
+    fn complete_oauth_callback(
+        &mut self,
+        server: &ResolvedServer,
+        client_id: &str,
+        redirect_uri: &str,
+        verifier: &str,
+        expected_state: &str,
+        callback_query: &str,
+    ) -> Result<(), Error> {
+        let code = validate_oauth_callback(callback_query, expected_state)?;
+        let token = api::exchange_oauth_code(
+            &server.remote.web,
+            client_id,
+            &code,
+            redirect_uri,
+            verifier,
+        )
+        .map_err(Error::from)?;
+        accounts::add_account(&server.remote.web, Some(&server.label), &token)
+            .map_err(Error::from)?;
+        self.repos = None;
+        self.meta_cache.clear();
+        Ok(())
     }
 
     fn refresh_status(&mut self, ctx: &Invocation) {
@@ -5781,7 +5801,91 @@ fn load_merge_requests_incremental(
     Ok(merged)
 }
 
+fn base64url_nopad(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((n >> 6) & 0x3f) as usize] as char);
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(n & 0x3f) as usize] as char);
+        }
+    }
+    out
+}
+
+fn pkce_s256_challenge(verifier: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(verifier.as_bytes());
+    base64url_nopad(&digest)
+}
+
+fn generate_oauth_pkce_and_state() -> Result<(String, String, String), Error> {
+    let mut verifier_bytes = [0u8; 32];
+    let mut state_bytes = [0u8; 32];
+    getrandom::fill(&mut verifier_bytes)
+        .map_err(|e| Error::from(format!("Failed to generate random PKCE verifier: {e}")))?;
+    getrandom::fill(&mut state_bytes)
+        .map_err(|e| Error::from(format!("Failed to generate random OAuth state: {e}")))?;
+    let verifier = base64url_nopad(&verifier_bytes);
+    let challenge = pkce_s256_challenge(&verifier);
+    let state = base64url_nopad(&state_bytes);
+    Ok((verifier, challenge, state))
+}
+
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn validate_oauth_callback(callback_query: &str, expected_state: &str) -> Result<String, Error> {
+    if expected_state.is_empty() {
+        return Err(Error::from(t(
+            "Invalid OAuth login state.",
+            "无效的 OAuth 登录状态。",
+        )));
+    }
+    let Some(returned_state) = extract_query_param(callback_query, "state") else {
+        return Err(Error::from(t(
+            "OAuth callback was missing the required state parameter.",
+            "OAuth 回调缺少必需的 state 参数，已拒绝此次登录。",
+        )));
+    };
+    if !ct_eq(returned_state.as_bytes(), expected_state.as_bytes()) {
+        return Err(Error::from(t(
+            "OAuth callback state did not match this login attempt.",
+            "OAuth 回调的 state 与本次登录不匹配，已拒绝此次登录。",
+        )));
+    }
+    if let Some(err) = extract_query_param(callback_query, "error") {
+        return Err(Error::from(format!(
+            "{}: {err}",
+            t("OAuth login failed", "OAuth 登录失败")
+        )));
+    }
+    extract_query_param(callback_query, "code").ok_or_else(|| {
+        Error::from(t(
+            "OAuth callback did not contain a code.",
+            "OAuth 回调未包含授权码。",
+        ))
+    })
+}
+
 fn extract_query_param(raw: &str, name: &str) -> Option<String> {
+    let raw = raw.split('#').next().unwrap_or(raw);
     let query = raw.split_once('?').map(|(_, q)| q).unwrap_or(raw);
     for pair in query.split('&') {
         if let Some((k, v)) = pair.split_once('=')
@@ -6891,5 +6995,86 @@ mod tests {
         assert_eq!(cands[0].1.web, "http://10.0.0.5:8080");
         assert_eq!(cands[1].1.web, "https://git.internal");
         assert!(cands[1].2);
+    }
+
+    #[test]
+    fn oauth_pkce_s256_and_state_reject_missing_or_mismatched_callbacks() {
+        // RFC 7636 Appendix B test vector for S256
+        assert_eq!(
+            pkce_s256_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        );
+
+        let (v1, c1, s1) = generate_oauth_pkce_and_state().unwrap();
+        let (v2, c2, s2) = generate_oauth_pkce_and_state().unwrap();
+        assert_ne!(v1, v2);
+        assert_ne!(c1, c2);
+        assert_ne!(s1, s2);
+        assert_eq!(c1, pkce_s256_challenge(&v1));
+
+        let host = host();
+        host.set_secret("accounts/gitlab-com", "");
+        let server = accounts::default_server().unwrap();
+        let mut plugin = Gitlab::default();
+
+        // Missing state must not exchange token or touch account storage
+        assert!(
+            plugin
+                .complete_oauth_callback(
+                    &server,
+                    "client-123",
+                    "http://localhost:19471/callback",
+                    &v1,
+                    &s1,
+                    "code=auth-code-1",
+                )
+                .is_err()
+        );
+        // Mismatched state must not exchange token or touch account storage
+        assert!(
+            plugin
+                .complete_oauth_callback(
+                    &server,
+                    "client-123",
+                    "http://localhost:19471/callback",
+                    &v1,
+                    &s1,
+                    "code=auth-code-1&state=attacker-state",
+                )
+                .is_err()
+        );
+        assert!(
+            host.requests().is_empty(),
+            "missing or mismatched state must never trigger token exchange"
+        );
+        assert!(
+            accounts::load_accounts().is_empty(),
+            "missing or mismatched state must leave account storage untouched"
+        );
+
+        // Matching one-time state exchanges code with PKCE verifier and saves account
+        let expected_verifier = v1.clone();
+        host.on_fetch(move |request| {
+            assert_eq!(request.method, "POST");
+            assert_eq!(request.url, "https://gitlab.com/oauth/token");
+            let body: Value =
+                serde_json::from_slice(request.body.as_deref().unwrap()).unwrap();
+            assert_eq!(body["code"], "auth-code-ok");
+            assert_eq!(body["code_verifier"], expected_verifier);
+            Ok(respond(200, r#"{"access_token":"oauth-tok-xyz"}"#))
+        });
+        plugin
+            .complete_oauth_callback(
+                &server,
+                "client-123",
+                "http://localhost:19471/callback",
+                &v1,
+                &s1,
+                &format!("code=auth-code-ok&state={s1}"),
+            )
+            .unwrap();
+        assert_eq!(host.requests().len(), 1);
+        assert_eq!(accounts::load_accounts().len(), 1);
+        assert_eq!(accounts::load_accounts()[0].web, "https://gitlab.com");
     }
 }
