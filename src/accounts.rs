@@ -34,10 +34,6 @@ impl Account {
     pub fn token_placeholder(&self) -> String {
         format!("{{{{secret:accounts/{}}}}}", self.id)
     }
-
-    pub fn has_token(&self) -> bool {
-        host::secret_is_set(&self.secret_name())
-    }
 }
 
 /// A credential bound strictly to a single canonical server origin (`scheme://host[:port]`).
@@ -224,11 +220,47 @@ pub fn remove_account(id: &str) -> Result<bool, String> {
     Ok(true)
 }
 
-/// Returns all configured servers: saved multi-instance accounts plus the default setting server
+/// Reads enabled `(label, canonical_web)` rows from the Settings `instances` array.
+pub fn settings_instances() -> Vec<(String, String)> {
+    let Some(raw) = host::setting("instances") else {
+        return Vec::new();
+    };
+    let Ok(serde_json::Value::Array(rows)) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for row in rows {
+        let enabled = row.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+        if !enabled {
+            continue;
+        }
+        let Some(url) = row.get("url").and_then(|v| v.as_str()).map(str::trim) else {
+            continue;
+        };
+        if url.is_empty() {
+            continue;
+        }
+        if let Ok(parsed) = git::server_from_setting(Some(url)) {
+            let label = row
+                .get("label")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&parsed.host)
+                .to_owned();
+            if !out.iter().any(|(_, w): &(String, String)| git::same_origin(w, &parsed.web)) {
+                out.push((label, parsed.web));
+            }
+        }
+    }
+    out
+}
+
+/// Returns all configured servers: saved multi-instance accounts, enabled Settings `instances`
+/// (with `ServerAuth::Missing` until an origin-bound token is saved), plus the default setting server
 /// (if not already covered by an account with the exact same origin).
 ///
-/// The optional `extraServer` setting only grants network permission; it never reuses the legacy
-/// `token` secret and requires its own origin-bound account.
+/// The optional `extraServer` and `instances` settings never reuse the legacy `token` secret.
 pub fn all_servers() -> Result<Vec<ResolvedServer>, String> {
     let mut out = Vec::new();
     for acc in load_accounts() {
@@ -249,6 +281,17 @@ pub fn all_servers() -> Result<Vec<ResolvedServer>, String> {
             }),
             label: acc.label,
         });
+    }
+    for (label, url) in settings_instances() {
+        if let Ok(parsed) = git::server_from_setting(Some(&url))
+            && !out.iter().any(|s| git::same_origin(&s.remote.web, &parsed.web))
+        {
+            out.push(ResolvedServer {
+                label,
+                remote: parsed,
+                auth: ServerAuth::Missing,
+            });
+        }
     }
     let default_remote = git::server_from_setting(host::setting_string("server").as_deref())?;
     if !out

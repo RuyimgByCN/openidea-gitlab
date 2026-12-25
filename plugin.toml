@@ -84,6 +84,10 @@ title = "GitLab"
 schema = "settings.schema.json"
 
 [[contributes.settings.pages.actions]]
+title = "Open Accounts & Servers Dashboard"
+command = "manage-accounts"
+
+[[contributes.settings.pages.actions]]
 title = "Detect Project Server"
 command = "configure-detected-server"
 
@@ -94,10 +98,6 @@ command = "import-credentials"
 [[contributes.settings.pages.actions]]
 title = "Test Connection"
 command = "test-connection"
-
-[[contributes.settings.pages.actions]]
-title = "Manage Accounts"
-command = "manage-accounts"
 
 [[contributes.cloneSources]]
 id = "gitlab"
@@ -118,6 +118,13 @@ title = "New Merge Request"
 icon = "icon.svg"
 iconDark = "icon_dark.svg"
 web = "web/create-mr.html"
+
+[[contributes.webTabs]]
+id = "accounts"
+title = "GitLab Accounts & Servers"
+icon = "icon.svg"
+iconDark = "icon_dark.svg"
+web = "web/accounts.html"
 
 [[contributes.views]]
 id = "merge-requests"

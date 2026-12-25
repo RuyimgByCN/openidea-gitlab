@@ -50,6 +50,8 @@ const ISSUE_VIEW: &str = "issues";
 const TODO_VIEW: &str = "todos";
 const DETAIL_TAB: &str = "detail";
 const CREATE_MR_TAB: &str = "create-mr";
+const ACCOUNTS_TAB: &str = "accounts";
+const ACCOUNTS_TAB_KEY: &str = "gitlab-accounts";
 const STATUS_ID: &str = "branch-mr";
 const POLL_TIMER_ID: &str = "gitlab-pipeline-poll";
 const JOB_TAIL_TIMER_ID: &str = "gitlab-job-tail";
@@ -808,7 +810,7 @@ impl Views for Gitlab {
     ) -> Result<View, Error> {
         match view {
             CLONE_VIEW => Ok(View::message("GitLab")),
-            DETAIL_TAB | CREATE_MR_TAB => Ok(View::message("GitLab")),
+            DETAIL_TAB | CREATE_MR_TAB | ACCOUNTS_TAB => Ok(View::message("GitLab")),
             MR_VIEW => self.render_merge_requests(ctx),
             PIPE_VIEW => self.render_pipelines(ctx),
             ISSUE_VIEW => self.render_issues(ctx),
@@ -833,6 +835,12 @@ impl Views for Gitlab {
         if view == CREATE_MR_TAB {
             if let Some(msg) = event.tab_message() {
                 self.handle_create_mr_tab_message(&msg.key, &msg.text, ctx);
+            }
+            return Ok(());
+        }
+        if view == ACCOUNTS_TAB {
+            if let Some(msg) = event.tab_message() {
+                self.handle_accounts_tab_message(&msg.key, &msg.text, ctx);
             }
             return Ok(());
         }
@@ -3119,94 +3127,283 @@ impl Gitlab {
     }
 
     fn manage_accounts(&mut self, ctx: &Invocation) -> Result<Option<String>, Error> {
-        let saved = accounts::load_accounts();
-        let mut items = Vec::new();
-        if accounts::has_unbound_legacy_token() {
-            items.push(PickItem::new(
-                "bind-legacy",
-                t(
-                    "Confirm server for existing Settings token…",
-                    "为设置中已有的旧版令牌确认绑定服务器…",
-                ),
-            ));
-        }
-        items.push(
-            PickItem::new(
-                "import",
-                t(
-                    "Import from machine credentials (glab / Git Keychain)…",
-                    "从本机凭证导入（glab / Git 凭据助手 / .git-credentials）…",
-                ),
-            ),
-        );
-        items.push(PickItem::new(
-            "add",
-            t("Add GitLab server / account manually…", "手动添加 GitLab 服务器 / 账号…"),
-        ));
-        for acc in &saved {
-            items.push(
-                PickItem::new(&format!("rm:{}", acc.id), &format!("Remove {} ({})", acc.label, acc.web))
-                    .description(if acc.has_token() { "token set" } else { "no token" }),
-            );
-        }
-        items.push(PickItem::new(
-            "settings",
-            t("Open GitLab Settings…", "打开 GitLab 设置…"),
-        ));
-        let Some(choice) = host::pick(t("GitLab accounts", "GitLab 账号管理"), &items)? else {
-            return Ok(None);
+        let tab = WebTab {
+            tab_id: ACCOUNTS_TAB.into(),
+            key: ACCOUNTS_TAB_KEY.into(),
+            title: t("GitLab Accounts & Servers", "GitLab 账号与服务器").into(),
+            icon: Some("settings".into()),
+            icon_data: None,
+            params: None,
+            badge: None,
+            badge_tooltip: None,
+            focus: true,
+            placement: TabPlacement::Active,
         };
-        if choice == "bind-legacy" {
-            return self.bind_legacy_token(ctx);
-        }
-        if choice == "import" {
-            return self.import_credentials(ctx);
-        }
-        if choice == "settings" {
-            let _ = host::open_settings(Some("#server"));
-            return Ok(None);
-        }
-        if choice == "add" {
-            let Some(url) = host::input(
-                t("GitLab server URL (e.g. https://gitlab.example.com)", "GitLab 服务器地址（如 https://gitlab.example.com）"),
-                Some("https://"),
-            )?
-            .filter(|s| !s.trim().is_empty()) else {
-                return Ok(None);
-            };
-            let label = host::input(t("Account label (optional)", "账号备注（可选）"), None)?;
-            let Some(token) = host::input(
-                t("Personal access token (api, read_user)", "个人访问令牌（api, read_user）"),
-                None,
-            )?
-            .filter(|s| !s.trim().is_empty()) else {
-                return Ok(None);
-            };
-            let acc = accounts::add_account(url.trim(), label.as_deref(), token.trim())
-                .map_err(Error::from)?;
-            self.repos = None;
-            self.meta_cache.clear();
-            host::notify(
-                NotificationLevel::Info,
-                "GitLab",
-                &format!("{} {} ({})", t("Saved account", "已保存账号"), acc.label, acc.web),
-            );
-            host::refresh_view(MR_VIEW);
-            host::refresh_view(PIPE_VIEW);
-            host::refresh_view(ISSUE_VIEW);
-            return Ok(Some(acc.id));
-        }
-        if let Some(id) = choice.strip_prefix("rm:")
-            && host::confirm(
-                t("Remove this GitLab account?", "移除这个 GitLab 账号？"),
-                id,
-            )? {
-                accounts::remove_account(id).map_err(Error::from)?;
-                self.repos = None;
-                self.meta_cache.clear();
-                host::refresh_view(MR_VIEW);
-            }
+        host::open_web_tab(&tab)?;
+        self.push_accounts_state(ACCOUNTS_TAB_KEY, ctx, None, None, &HashMap::new());
         Ok(None)
+    }
+
+    fn push_accounts_state(
+        &self,
+        key: &str,
+        ctx: &Invocation,
+        feedback: Option<&str>,
+        feedback_kind: Option<&str>,
+        test_results: &HashMap<String, (bool, String)>,
+    ) {
+        let saved = accounts::load_accounts();
+        let servers = accounts::all_servers().unwrap_or_default();
+        let unbound_legacy = accounts::has_unbound_legacy_token();
+        let default_origin = git::server_from_setting(host::setting_string("server").as_deref())
+            .map(|r| r.web)
+            .unwrap_or_else(|_| "https://gitlab.com".into());
+
+        let server_rows: Vec<Value> = servers
+            .iter()
+            .map(|srv| {
+                let saved_acc = saved.iter().find(|a| git::same_origin(&a.web, &srv.remote.web));
+                let is_default = git::same_origin(&srv.remote.web, &default_origin);
+                let source = if saved_acc.is_some() {
+                    t("Keychain Account", "钥匙串账号")
+                } else if is_default {
+                    t("Primary Setting", "主服务器设置")
+                } else {
+                    t("Settings Instance", "设置实例")
+                };
+                let needs_confirm = saved_acc.is_none() && is_default && unbound_legacy;
+                let (test_ok, test_result) = match test_results.get(&srv.remote.web) {
+                    Some((ok, msg)) => (Some(*ok), Some(msg.as_str())),
+                    None => (None, None),
+                };
+                json!({
+                    "accountId": saved_acc.map(|a| a.id.as_str()),
+                    "label": srv.label,
+                    "host": srv.remote.host,
+                    "web": srv.remote.web,
+                    "source": source,
+                    "tokenReady": srv.token_ready(),
+                    "needsConfirm": needs_confirm,
+                    "testOk": test_ok,
+                    "testResult": test_result,
+                })
+            })
+            .collect();
+
+        let remotes = self.collect_all_open_project_remotes(ctx);
+        let detected: Vec<Value> = accounts::candidate_project_remotes(&remotes)
+            .into_iter()
+            .filter(|(_, p, is_ssh)| {
+                !servers.iter().any(|s| {
+                    s.token_ready()
+                        && if *is_ssh {
+                            git::same_host(&s.remote.host, &p.host)
+                        } else {
+                            git::same_origin(&s.remote.web, &p.web)
+                        }
+                })
+            })
+            .map(|(rname, p, _)| {
+                json!({
+                    "remote": rname,
+                    "host": p.host,
+                    "web": p.web,
+                })
+            })
+            .collect();
+
+        let payload = json!({
+            "op": "state",
+            "servers": server_rows,
+            "detected": detected,
+            "feedback": feedback,
+            "feedbackKind": feedback_kind,
+            "i18n": {
+                "heading": t("GitLab Accounts & Servers", "GitLab 账号与服务器"),
+                "subtitle": t(
+                    "All configured GitLab instances (OS Keychain + Plugin Settings)",
+                    "统一展示所有已配置的 GitLab 实例（系统钥匙串 + 插件设置）",
+                ),
+                "detect": t("Detect Project Server", "检测项目私服"),
+                "importCreds": t("Import Local Credentials", "导入本机凭证"),
+                "testAll": t("Test All", "全部测试连接"),
+                "pluginSettings": t("Plugin Settings", "插件设置"),
+                "secServers": t("Configured Servers", "已配置服务器"),
+                "secAdd": t("Add or Update GitLab Server", "添加或更新 GitLab 服务器"),
+                "lblUrl": t("Server URL (scheme + host + optional port)", "服务器地址（含协议、主机与可选端口）"),
+                "lblLabel": t("Label (optional)", "备注名称（可选）"),
+                "lblToken": t("Personal Access Token (api, read_user — stored in OS keychain)", "个人访问令牌（api, read_user — 安全存入系统钥匙串）"),
+                "saveTest": t("Save & Test Connection", "保存并测试连接"),
+                "openPat": t("Open PAT Page in Browser", "在浏览器打开令牌创建页"),
+                "detectedPrefix": t("Detected project Git remote: ", "检测到项目 Git 远程地址："),
+                "quickFill": t("Fill & Configure", "一键填入配置"),
+                "empty": t("No GitLab servers configured yet.", "尚未配置任何 GitLab 服务器。"),
+                "tokenReady": t("✓ Token bound", "✓ 已绑定令牌"),
+                "needsConfirm": t("⚠ Needs origin confirmation", "⚠ 需确认旧版令牌绑定源"),
+                "tokenMissing": t("✗ No token", "✗ 未配置令牌"),
+                "confirmOrigin": t("Confirm Origin", "确认绑定"),
+                "test": t("Test", "测试连接"),
+                "updateToken": t("Update Token", "更新令牌"),
+                "setToken": t("Set Token", "配置令牌"),
+                "remove": t("Remove", "移除"),
+                "errUrl": t("Please enter a GitLab server URL.", "请输入 GitLab 服务器地址。"),
+                "errToken": t("Please enter a Personal Access Token.", "请输入个人访问令牌 (PAT)。"),
+            }
+        });
+        let _ = host::post_tab_message(ACCOUNTS_TAB, key, &payload.to_string());
+    }
+
+    fn handle_accounts_tab_message(&mut self, key: &str, text: &str, ctx: &Invocation) {
+        let Ok(req) = serde_json::from_str::<Value>(text) else {
+            return;
+        };
+        let mut results: HashMap<String, (bool, String)> = HashMap::new();
+        match req.get("op").and_then(Value::as_str) {
+            Some("ready") => {
+                self.push_accounts_state(key, ctx, None, None, &results);
+            }
+            Some("save") => {
+                let url = req.get("url").and_then(Value::as_str).unwrap_or("").trim();
+                let label = req
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let token = req.get("token").and_then(Value::as_str).unwrap_or("").trim();
+                match accounts::add_account(url, label, token) {
+                    Ok(acc) => {
+                        self.repos = None;
+                        self.meta_cache.clear();
+                        self.last_auto_review_branch = None;
+                        host::refresh_view(MR_VIEW);
+                        host::refresh_view(PIPE_VIEW);
+                        host::refresh_view(ISSUE_VIEW);
+                        host::refresh_view(TODO_VIEW);
+                        self.refresh_status(ctx);
+                        let (fb, kind) = match git::server_from_setting(Some(&acc.web))
+                            .ok()
+                            .and_then(|r| accounts::resolve_for_remote(&r).ok().flatten())
+                            .map(|srv| api::current_user(&srv))
+                        {
+                            Some(Ok((u, name))) => {
+                                let msg = format!("✓ @{u} ({name})");
+                                results.insert(acc.web.clone(), (true, msg.clone()));
+                                (format!("{} {} — {msg}", t("Saved & connected", "已保存并连接成功"), acc.web), "ok")
+                            }
+                            Some(Err(err)) => {
+                                results.insert(acc.web.clone(), (false, err.clone()));
+                                (format!("{} {} ({err})", t("Saved, but connection check failed", "已保存，但连接校验失败"), acc.web), "err")
+                            }
+                            None => (format!("{} {}", t("Saved account", "已保存账号"), acc.web), "ok"),
+                        };
+                        self.push_accounts_state(key, ctx, Some(&fb), Some(kind), &results);
+                    }
+                    Err(err) => {
+                        self.push_accounts_state(key, ctx, Some(&err), Some("err"), &results);
+                    }
+                }
+            }
+            Some("remove") => {
+                if let Some(id) = req.get("id").and_then(Value::as_str) {
+                    let _ = accounts::remove_account(id);
+                    self.repos = None;
+                    self.meta_cache.clear();
+                    host::refresh_view(MR_VIEW);
+                    self.refresh_status(ctx);
+                }
+                self.push_accounts_state(
+                    key,
+                    ctx,
+                    Some(t("Removed GitLab account.", "已移除 GitLab 账号。")),
+                    Some("ok"),
+                    &results,
+                );
+            }
+            Some("confirm-legacy") => {
+                if let Some(url) = req.get("url").and_then(Value::as_str) {
+                    match accounts::bind_legacy_token_origin(url) {
+                        Ok(bound) => {
+                            self.repos = None;
+                            self.meta_cache.clear();
+                            host::refresh_view(MR_VIEW);
+                            host::refresh_view(TODO_VIEW);
+                            self.refresh_status(ctx);
+                            let msg = format!("{} {bound}", t("Bound legacy token to", "已绑定旧版令牌到"));
+                            self.push_accounts_state(key, ctx, Some(&msg), Some("ok"), &results);
+                        }
+                        Err(err) => {
+                            self.push_accounts_state(key, ctx, Some(&err), Some("err"), &results);
+                        }
+                    }
+                }
+            }
+            Some("test-one") => {
+                if let Some(url) = req.get("url").and_then(Value::as_str)
+                    && let Ok(servers) = accounts::all_servers()
+                    && let Some(srv) = servers.into_iter().find(|s| git::same_origin(&s.remote.web, url))
+                {
+                    if !srv.token_ready() {
+                        results.insert(
+                            srv.remote.web.clone(),
+                            (false, t("No token bound to this origin.", "该源尚未绑定令牌。").into()),
+                        );
+                    } else {
+                        match api::current_user(&srv) {
+                            Ok((u, name)) => {
+                                results.insert(srv.remote.web.clone(), (true, format!("✓ @{u} ({name})")));
+                            }
+                            Err(err) => {
+                                results.insert(srv.remote.web.clone(), (false, err));
+                            }
+                        }
+                    }
+                }
+                self.push_accounts_state(key, ctx, None, None, &results);
+            }
+            Some("test-all") => {
+                if let Ok(servers) = accounts::all_servers() {
+                    for srv in servers {
+                        if !srv.token_ready() {
+                            results.insert(
+                                srv.remote.web.clone(),
+                                (false, t("No token bound.", "未绑定令牌。").into()),
+                            );
+                        } else {
+                            match api::current_user(&srv) {
+                                Ok((u, name)) => {
+                                    results.insert(srv.remote.web.clone(), (true, format!("✓ @{u} ({name})")));
+                                }
+                                Err(err) => {
+                                    results.insert(srv.remote.web.clone(), (false, err));
+                                }
+                            }
+                        }
+                    }
+                }
+                self.push_accounts_state(key, ctx, None, None, &results);
+            }
+            Some("detect") => {
+                let _ = self.configure_detected_server(ctx, None);
+                self.push_accounts_state(key, ctx, None, None, &results);
+            }
+            Some("import") => {
+                let _ = self.import_credentials(ctx);
+                self.push_accounts_state(key, ctx, None, None, &results);
+            }
+            Some("open-pat") => {
+                let raw = req.get("url").and_then(Value::as_str).unwrap_or("https://gitlab.com");
+                if let Ok(parsed) = git::server_from_setting(Some(raw)) {
+                    let _ = host::open_url(&format!(
+                        "{}/-/user_settings/personal_access_tokens?name=OpenIDEA&scopes=api,read_user",
+                        parsed.web
+                    ));
+                }
+            }
+            Some("open-settings") => {
+                let _ = host::open_settings(Some("#server"));
+            }
+            _ => {}
+        }
     }
 
     fn collect_all_open_project_remotes(&self, ctx: &Invocation) -> Vec<(String, String)> {
@@ -7658,5 +7855,27 @@ mod tests {
         assert_eq!(threads["unresolved_count"], 1);
         assert_eq!(threads["threads"][0]["file"], "src/lib.rs");
         assert_eq!(threads["threads"][0]["line"], 42);
+    }
+
+    #[test]
+    fn settings_instances_never_reuse_legacy_token_and_dashboard_lists_all_servers() {
+        let host = host();
+        host.set_setting(
+            "instances",
+            r#"[{"label":"Corp","url":"https://git.corp.local","enabled":true},{"label":"Off","url":"https://off.local","enabled":false}]"#,
+        );
+        let servers = accounts::all_servers().unwrap();
+        let corp = servers
+            .iter()
+            .find(|s| s.remote.web == "https://git.corp.local")
+            .expect("enabled Settings instance should be listed");
+        assert!(
+            !corp.token_ready(),
+            "Settings instance without origin-bound account must not reuse legacy token"
+        );
+        assert!(
+            !servers.iter().any(|s| s.remote.web == "https://off.local"),
+            "disabled Settings instance should be skipped"
+        );
     }
 }
