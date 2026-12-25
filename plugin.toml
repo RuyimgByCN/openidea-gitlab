@@ -31,9 +31,7 @@ required = ["vcs.read", "project.read", "editor.read", "net:gitlab.com", "secret
 optional = [
   "net:ask",
   "net:setting:server",
-  "net.http:setting:server",
   "net:setting:extraServer",
-  "net.http:setting:extraServer",
   "fs.read:~/.config/glab-cli",
   "fs.read:~/.git-credentials",
   "clipboard",
@@ -47,10 +45,8 @@ optional = [
 [capabilities.reasons]
 "net:gitlab.com" = "Loads gitlab.com projects, merge requests, inline diffs, pipelines, CI lint, to-dos and issues."
 "net:ask" = "Connects to any additional self-managed HTTPS GitLab servers configured via Manage Accounts or credential import (asks once per host)."
-"net:setting:server" = "Calls the self-managed GitLab URL from Settings."
-"net.http:setting:server" = "Calls that server when its URL is plain HTTP."
-"net:setting:extraServer" = "Calls the optional second self-managed GitLab URL from Settings."
-"net.http:setting:extraServer" = "Calls that second server when its URL is plain HTTP."
+"net:setting:server" = "Calls the self-managed GitLab HTTPS URL from Settings."
+"net:setting:extraServer" = "Calls the optional second self-managed GitLab HTTPS URL from Settings."
 "fs.read:~/.config/glab-cli" = "Imports logged-in GitLab hosts and tokens from glab CLI config.yml on user request."
 "fs.read:~/.git-credentials" = "Imports selected GitLab hosts and tokens from ~/.git-credentials on user request."
 "secrets" = "Sends the personal access token on GitLab requests. The plugin never reads it."

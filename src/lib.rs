@@ -3451,7 +3451,8 @@ impl Gitlab {
         let mut out: Vec<accounts::DiscoveredAccount> = Vec::new();
         let mut notes: Vec<String> = Vec::new();
         let mut push_account = |acc: accounts::DiscoveredAccount| {
-            if !accounts::is_non_gitlab_host(&acc.host)
+            if git::is_https_origin(&acc.url)
+                && !accounts::is_non_gitlab_host(&acc.host)
                 && !out.iter().any(|e| git::same_origin(&e.url, &acc.url))
             {
                 out.push(acc);
@@ -3506,6 +3507,7 @@ impl Gitlab {
         let mut query_origins: Vec<(String, String, String)> = Vec::new();
         let mut add_query = |url: &str| {
             if let Ok(parsed) = git::server_from_setting(Some(url))
+                && git::is_https_origin(&parsed.web)
                 && !accounts::is_non_gitlab_host(&parsed.host)
                 && let Some((scheme, authority)) = git::origin_scheme_and_authority(&parsed.web)
                 && !query_origins
@@ -3515,19 +3517,13 @@ impl Gitlab {
                 query_origins.push((scheme, authority, parsed.web));
             }
         };
-        for (origin, is_ssh) in extra_origins {
+        for (origin, _) in extra_origins {
             add_query(origin);
-            if *is_ssh && let Some(rest) = origin.strip_prefix("https://") {
-                add_query(&format!("http://{rest}"));
-            }
         }
-        for (_, parsed, is_ssh) in
+        for (_, parsed, _) in
             accounts::candidate_project_remotes(&self.collect_all_open_project_remotes(ctx))
         {
             add_query(&parsed.web);
-            if is_ssh && let Some(rest) = parsed.web.strip_prefix("https://") {
-                add_query(&format!("http://{rest}"));
-            }
         }
         if let Some(raw) = host::setting_string("server")
             && !raw.trim().is_empty()
@@ -5466,6 +5462,14 @@ impl Gitlab {
 
     fn oauth_login(&mut self) -> Result<Option<String>, Error> {
         let server = accounts::default_server().map_err(Error::from)?;
+        if !git::is_https_origin(&server.remote.web) {
+            return Err(format!(
+                "HTTPS is required for GitLab OAuth sign-in. Use {} instead of {}.",
+                git::suggest_https_origin(&server.remote.web),
+                server.remote.web
+            )
+            .into());
+        }
         let client_id = host::setting_string("oauthClientId")
             .unwrap_or_default()
             .trim()
@@ -7980,5 +7984,69 @@ mod tests {
             "repo-local credential helper must never execute"
         );
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn http_origin_never_sends_token_or_saves_account() {
+        let host = host();
+        host.set_secret("accounts/gitlab-example-com", "");
+
+        // 1. add_account and bind_legacy_token_origin reject plain HTTP and prompt for HTTPS
+        let add_err =
+            accounts::add_account("http://gitlab.example.com", Some("Plain"), "glpat-secret")
+                .unwrap_err();
+        assert!(
+            add_err.contains("https://gitlab.example.com"),
+            "error should prompt for HTTPS origin: {add_err}"
+        );
+        assert!(accounts::load_accounts().is_empty());
+
+        let bind_err = accounts::bind_legacy_token_origin("http://gitlab.example.com").unwrap_err();
+        assert!(bind_err.contains("https://gitlab.example.com"));
+
+        // 2. Accounts Dashboard save rejects plain HTTP and sends 0 HTTP requests
+        let mut plugin = Gitlab::default();
+        plugin.handle_accounts_tab_message(
+            ACCOUNTS_TAB_KEY,
+            r#"{"op":"save","url":"http://gitlab.example.com","label":"Plain","token":"glpat-secret"}"#,
+            &host.invocation(),
+        );
+        assert!(accounts::load_accounts().is_empty());
+        assert!(host.requests().is_empty());
+
+        // 3. Even a manually constructed Bound server on http:// is rejected at api::call with 0 requests
+        let http_srv = ResolvedServer {
+            remote: git::RemoteProject {
+                host: "gitlab.example.com".into(),
+                project: "acme/app".into(),
+                web: "http://gitlab.example.com".into(),
+            },
+            auth: accounts::ServerAuth::Bound(accounts::TokenBinding {
+                origin: "http://gitlab.example.com".into(),
+                secret_name: "token".into(),
+                placeholder: accounts::DEFAULT_TOKEN_PLACEHOLDER.into(),
+            }),
+            label: "http".into(),
+        };
+        assert!(!http_srv.token_ready());
+        let call_err = api::current_user(&http_srv).unwrap_err();
+        assert!(call_err.contains("https://gitlab.example.com"));
+        assert!(api::project(&http_srv, "acme/app").is_err());
+
+        // 4. OAuth token exchange over plain HTTP is also rejected with 0 requests
+        assert!(
+            api::exchange_oauth_code(
+                "http://gitlab.example.com",
+                "cid",
+                "code",
+                "http://localhost:19471/callback",
+                "verifier"
+            )
+            .is_err()
+        );
+        assert!(
+            host.requests().is_empty(),
+            "no token-authenticated request may ever be sent over plain HTTP"
+        );
     }
 }

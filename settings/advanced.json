@@ -11,8 +11,8 @@
     },
     "extraServer": {
       "type": "string",
-      "title": "Pre-approved HTTP/HTTPS server (optional)",
-      "description": "Optional second self-managed GitLab URL pre-approved for plain HTTP or HTTPS network access without prompting.",
+      "title": "Pre-approved HTTPS server (optional)",
+      "description": "Optional second self-managed GitLab HTTPS URL pre-approved for network access without prompting.",
       "default": ""
     }
   }

@@ -1813,6 +1813,12 @@ pub fn exchange_oauth_code(
     redirect_uri: &str,
     code_verifier: &str,
 ) -> Result<String, String> {
+    if !git::is_https_origin(server_web) {
+        return Err(format!(
+            "Refused to exchange OAuth credentials over plain HTTP ({server_web}). Use {} instead.",
+            git::suggest_https_origin(server_web)
+        ));
+    }
     let body = json!({
         "client_id": client_id,
         "code": code,
@@ -2840,6 +2846,13 @@ fn call(
     let mut headers = vec![("Content-Type".into(), "application/json".into())];
     match &server.auth {
         crate::accounts::ServerAuth::Bound(binding) => {
+            if !git::is_https_origin(&server.remote.web) {
+                return Err(format!(
+                    "Refused to send a GitLab token over plain HTTP ({}). Configure {} instead.",
+                    server.remote.web,
+                    git::suggest_https_origin(&server.remote.web)
+                ));
+            }
             if !git::same_origin(&binding.origin, &server.remote.web) {
                 return Err(format!(
                     "Refused to send credentials bound to {} to {}.",

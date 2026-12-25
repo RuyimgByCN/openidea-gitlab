@@ -68,7 +68,8 @@ impl ResolvedServer {
     pub fn token_ready(&self) -> bool {
         match &self.auth {
             ServerAuth::Bound(binding) => {
-                git::same_origin(&binding.origin, &self.remote.web)
+                git::is_https_origin(&self.remote.web)
+                    && git::same_origin(&binding.origin, &self.remote.web)
                     && host::secret_is_set(&binding.secret_name)
             }
             ServerAuth::Missing | ServerAuth::Anonymous => false,
@@ -102,24 +103,35 @@ pub fn has_unbound_legacy_token() -> bool {
     }
 }
 
-/// Explicitly binds the existing legacy `token` secret to a canonical origin (`scheme://host[:port]`)
-/// after user confirmation. Fails if the binding cannot be persisted to storage.
+/// Explicitly binds the existing legacy `token` secret to a canonical HTTPS origin
+/// (`https://host[:port]`) after user confirmation. Fails if the origin is not HTTPS or
+/// if the binding cannot be persisted to storage.
 pub fn bind_legacy_token_origin(origin: &str) -> Result<String, String> {
     if !host::secret_is_set("token") {
         return Err("No legacy token is set in Settings › Plugins › GitLab.".into());
     }
     let parsed = git::server_from_setting(Some(origin))?;
+    if !git::is_https_origin(&parsed.web) {
+        return Err(format!(
+            "HTTPS is required for GitLab tokens. Use {} instead of {}.",
+            git::suggest_https_origin(&parsed.web),
+            parsed.web
+        ));
+    }
     host::storage::set(LEGACY_TOKEN_ORIGIN_KEY, &parsed.web).map_err(|e| e.to_string())?;
     Ok(parsed.web)
 }
 
-/// Returns a `ServerAuth` binding the legacy `token` secret to `origin` ONLY if the legacy
-/// token is set AND an explicit origin binding matching that exact origin (scheme, host, port)
-/// is readable from storage. Missing or unreadable binding storage is treated as unauthenticated.
+/// Returns a `ServerAuth` binding the legacy `token` secret to `origin` ONLY if the origin
+/// is HTTPS, the legacy token is set, AND an explicit origin binding matching that exact origin
+/// (scheme, host, port) is readable from storage.
 fn legacy_token_binding_for(origin: &str) -> ServerAuth {
-    let Some((_, _, canonical)) = git::normalize_origin(origin) else {
+    let Some((scheme, _, canonical)) = git::normalize_origin(origin) else {
         return ServerAuth::Missing;
     };
+    if scheme != "https" {
+        return ServerAuth::Missing;
+    }
     if !host::secret_is_set("token") {
         let _ = host::storage::delete(LEGACY_TOKEN_ORIGIN_KEY);
         return ServerAuth::Missing;
@@ -171,6 +183,13 @@ pub fn make_account_id(host: &str) -> String {
 
 pub fn add_account(url: &str, label: Option<&str>, token: &str) -> Result<Account, String> {
     let parsed = git::server_from_setting(Some(url))?;
+    if !git::is_https_origin(&parsed.web) {
+        return Err(format!(
+            "HTTPS is required for GitLab tokens. Use {} instead of {}.",
+            git::suggest_https_origin(&parsed.web),
+            parsed.web
+        ));
+    }
     let mut accounts = load_accounts();
     let base_id = make_account_id(&parsed.host);
     let id = if let Some(existing) = accounts
@@ -264,7 +283,7 @@ pub fn settings_instances() -> Vec<(String, String)> {
 pub fn all_servers() -> Result<Vec<ResolvedServer>, String> {
     let mut out = Vec::new();
     for acc in load_accounts() {
-        let Some((_, host, canonical_web)) = git::normalize_origin(&acc.web) else {
+        let Some((scheme, host, canonical_web)) = git::normalize_origin(&acc.web) else {
             continue;
         };
         let remote = RemoteProject {
@@ -272,13 +291,18 @@ pub fn all_servers() -> Result<Vec<ResolvedServer>, String> {
             project: String::new(),
             web: canonical_web.clone(),
         };
-        out.push(ResolvedServer {
-            remote,
-            auth: ServerAuth::Bound(TokenBinding {
+        let auth = if scheme == "https" {
+            ServerAuth::Bound(TokenBinding {
                 origin: canonical_web,
                 secret_name: acc.secret_name(),
                 placeholder: acc.token_placeholder(),
-            }),
+            })
+        } else {
+            ServerAuth::Missing
+        };
+        out.push(ResolvedServer {
+            remote,
+            auth,
             label: acc.label,
         });
     }

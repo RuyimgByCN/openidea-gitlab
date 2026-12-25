@@ -305,6 +305,22 @@ pub fn same_origin(a: &str, b: &str) -> bool {
     )
 }
 
+/// Returns `true` only when `web` is a valid canonical `https://` origin.
+pub fn is_https_origin(web: &str) -> bool {
+    matches!(normalize_origin(web), Some((scheme, _, _)) if scheme == "https")
+}
+
+/// Suggests the `https://` equivalent for a plain `http://` origin when prompting the user.
+pub fn suggest_https_origin(web: &str) -> String {
+    if let Some((_, authority)) = origin_scheme_and_authority(web) {
+        format!("https://{authority}")
+    } else if let Some(rest) = web.trim().strip_prefix("http://") {
+        format!("https://{rest}")
+    } else {
+        web.trim().to_owned()
+    }
+}
+
 /// The configured server, or gitlab.com when the setting is empty.
 pub fn server_from_setting(raw: Option<&str>) -> Result<RemoteProject, String> {
     let raw = raw.unwrap_or("").trim().trim_end_matches('/');
