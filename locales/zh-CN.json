@@ -80,6 +80,7 @@
   "GitLab: Import Accounts from Machine Credentials": "GitLab: 从本机凭证导入账号",
   "GitLab: Auto-Configure Current Project's GitLab Server": "GitLab: 自动配置当前项目的 GitLab 服务器",
   "GitLab: Test Connection": "GitLab: 测试连接",
+  "GitLab: Confirm Legacy Token Server": "GitLab: 确认旧版令牌绑定的服务器",
   "Detect Project Server": "检测项目私服",
   "Import Local Credentials": "导入本机凭证",
   "Test Connection": "测试连接",

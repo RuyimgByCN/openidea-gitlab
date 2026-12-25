@@ -577,6 +577,7 @@ impl Plugin for Gitlab {
             "import-credentials" => self.import_credentials(ctx),
             "configure-detected-server" => self.configure_detected_server(ctx, arg),
             "test-connection" => self.test_connection(),
+            "bind-legacy-token" => self.bind_legacy_token(ctx),
             "dismiss-server-prompt" => {
                 if let Some(host_name) = arg {
                     accounts::dismiss_autoconfig(host_name);
@@ -2887,9 +2888,77 @@ impl Gitlab {
 
     // ─── Multi-Instance Accounts (API 1.26 secretGroups) ─────────────────────
 
+    fn bind_legacy_token(&mut self, ctx: &Invocation) -> Result<Option<String>, Error> {
+        if !host::secret_is_set("token") {
+            let msg = t(
+                "No legacy token is set in Settings › Plugins › GitLab › Secrets.",
+                "「设置 › 插件 › GitLab › Secrets」中未设置旧版令牌。",
+            );
+            host::notify(NotificationLevel::Warning, "GitLab", msg);
+            return Ok(Some(msg.into()));
+        }
+        let suggested = git::server_from_setting(host::setting_string("server").as_deref())
+            .map(|r| r.web)
+            .unwrap_or_else(|_| "https://gitlab.com".into());
+        let Some(raw) = host::input(
+            t(
+                "Enter the exact GitLab server URL that your saved Settings token belongs to",
+                "输入设置中已保存的旧版令牌所属的精确 GitLab 服务器地址",
+            ),
+            Some(&suggested),
+        )?
+        .filter(|s| !s.trim().is_empty()) else {
+            return Ok(None);
+        };
+        let parsed = git::server_from_setting(Some(raw.trim())).map_err(Error::from)?;
+        if !host::confirm(
+            &format!(
+                "{} {}?",
+                t(
+                    "Bind the saved legacy Settings token exclusively to",
+                    "确认将设置中保存的旧版令牌仅绑定到",
+                ),
+                parsed.web
+            ),
+            t(
+                "It will only be sent to this exact scheme, host, and port.",
+                "该令牌将仅发送到此精确协议、主机和端口。",
+            ),
+        )? {
+            return Ok(None);
+        }
+        let bound = accounts::bind_legacy_token_origin(&parsed.web).map_err(Error::from)?;
+        self.repos = None;
+        self.meta_cache.clear();
+        host::notify(
+            NotificationLevel::Info,
+            "GitLab",
+            &format!(
+                "{} {bound}",
+                t("Bound legacy token to", "已将旧版令牌绑定到")
+            ),
+        );
+        host::refresh_view(MR_VIEW);
+        host::refresh_view(PIPE_VIEW);
+        host::refresh_view(ISSUE_VIEW);
+        host::refresh_view(TODO_VIEW);
+        self.refresh_status(ctx);
+        Ok(Some(bound))
+    }
+
     fn manage_accounts(&mut self, ctx: &Invocation) -> Result<Option<String>, Error> {
         let saved = accounts::load_accounts();
-        let mut items = vec![
+        let mut items = Vec::new();
+        if accounts::has_unbound_legacy_token() {
+            items.push(PickItem::new(
+                "bind-legacy",
+                t(
+                    "Confirm server for existing Settings token…",
+                    "为设置中已有的旧版令牌确认绑定服务器…",
+                ),
+            ));
+        }
+        items.push(
             PickItem::new(
                 "import",
                 t(
@@ -2897,11 +2966,11 @@ impl Gitlab {
                     "从本机凭证导入（glab / Git 凭据助手 / .git-credentials）…",
                 ),
             ),
-            PickItem::new(
-                "add",
-                t("Add GitLab server / account manually…", "手动添加 GitLab 服务器 / 账号…"),
-            ),
-        ];
+        );
+        items.push(PickItem::new(
+            "add",
+            t("Add GitLab server / account manually…", "手动添加 GitLab 服务器 / 账号…"),
+        ));
         for acc in &saved {
             items.push(
                 PickItem::new(&format!("rm:{}", acc.id), &format!("Remove {} ({})", acc.label, acc.web))
@@ -2915,6 +2984,9 @@ impl Gitlab {
         let Some(choice) = host::pick(t("GitLab accounts", "GitLab 账号管理"), &items)? else {
             return Ok(None);
         };
+        if choice == "bind-legacy" {
+            return self.bind_legacy_token(ctx);
+        }
         if choice == "import" {
             return self.import_credentials(ctx);
         }
@@ -3191,11 +3263,15 @@ impl Gitlab {
         for server in &servers {
             if !server.token_ready() {
                 all_ok = false;
-                results.push(format!(
-                    "✗ {} ({})",
-                    server.remote.web,
+                let reason = if accounts::has_unbound_legacy_token() {
+                    t(
+                        "legacy token needs origin confirmation (run GitLab: Confirm Legacy Token Server)",
+                        "旧版令牌需先确认绑定服务器（运行「GitLab: 确认旧版令牌绑定的服务器」）",
+                    )
+                } else {
                     t("no token bound", "未绑定令牌")
-                ));
+                };
+                results.push(format!("✗ {} ({reason})", server.remote.web));
                 continue;
             }
             match api::current_user(server) {
@@ -4545,11 +4621,19 @@ impl Gitlab {
         };
         if !server.token_ready() {
             let _ = host::set_view_badge(TODO_VIEW, None);
-            return Ok(show(
+            let msg = if accounts::has_unbound_legacy_token() {
+                t(
+                    "Confirm which GitLab server your saved Settings token belongs to (run GitLab: Confirm Legacy Token Server or add a per-origin account).",
+                    "请先确认设置中已保存的旧版令牌所属的 GitLab 服务器（运行「GitLab: 确认旧版令牌绑定的服务器」或添加独立账号）。",
+                )
+            } else {
                 t(
                     "Add a personal access token in Settings › Plugins › GitLab › Secrets.",
                     "请在「设置 › 插件 › GitLab › Secrets」填入个人访问令牌。",
-                ),
+                )
+            };
+            return Ok(show(
+                msg,
                 with_settings_button(buttons),
                 Some(&server.remote.host),
             ));
@@ -5826,6 +5910,7 @@ mod tests {
             "net:git.corp.local",
         ]);
         host.set_secret("token", "test-token");
+        accounts::bind_legacy_token_origin("https://gitlab.com").unwrap();
         host
     }
 
@@ -5872,6 +5957,7 @@ mod tests {
     fn the_clone_page_lists_a_private_gitlab() {
         let host = host();
         host.set_setting("server", "\"https://gitlab.example.com\"");
+        accounts::bind_legacy_token_origin("https://gitlab.example.com").unwrap();
         host.on_fetch(|request| {
             assert_eq!(token_header(request), Some("test-token"));
             assert!(
@@ -6628,6 +6714,7 @@ mod tests {
     fn legacy_token_is_bound_to_exact_origin() {
         let host = host();
         host.set_setting("server", "\"https://gitlab.com\"");
+        accounts::bind_legacy_token_origin("https://gitlab.com").unwrap();
         let bound = accounts::default_server().unwrap();
         assert!(bound.token_ready());
 
@@ -6649,6 +6736,61 @@ mod tests {
             host.requests().is_empty(),
             "no HTTP request may be sent when legacy token origin does not match"
         );
+    }
+
+    #[test]
+    fn unbound_legacy_token_is_not_sent_before_explicit_origin_confirmation() {
+        // Existing legacy token with NO origin record in storage (e.g. immediately after upgrade)
+        let host = MockHost::install().with_capabilities(&[
+            "vcs.read",
+            "project.read",
+            "editor.read",
+            "secrets",
+            "storage",
+            "net:gitlab.com",
+            "net:gitlab.example.com",
+        ]);
+        host.set_secret("token", "legacy-secret-before-upgrade");
+        host.set_setting("server", "\"https://gitlab.example.com\"");
+
+        assert!(accounts::has_unbound_legacy_token());
+        let srv = accounts::default_server().unwrap();
+        assert!(
+            !srv.token_ready(),
+            "unbound legacy token must remain unauthenticated until explicitly confirmed"
+        );
+
+        // Opening To-Do view, Clone view, or calling API directly must NOT send the legacy token
+        let mut plugin = Gitlab::default();
+        let _ = plugin.render(TODO_VIEW, None, &host.invocation()).unwrap();
+        plugin
+            .handle(
+                CLONE_VIEW,
+                ViewEvent::Message(r#"{"op":"list"}"#.into()),
+                &host.invocation(),
+            )
+            .unwrap();
+        assert!(api::todos(&srv).is_err());
+        assert!(
+            host.requests().is_empty(),
+            "existing legacy token with no origin record must never be sent"
+        );
+
+        // After explicit user confirmation, only the confirmed origin is authorized
+        accounts::bind_legacy_token_origin("https://gitlab.example.com").unwrap();
+        assert!(!accounts::has_unbound_legacy_token());
+        assert!(accounts::default_server().unwrap().token_ready());
+
+        // Missing/unreadable storage capability must also be treated as unauthenticated
+        let no_storage = MockHost::install().with_capabilities(&[
+            "secrets",
+            "net:gitlab.com",
+        ]);
+        no_storage.set_secret("token", "legacy-secret-no-storage");
+        assert!(accounts::has_unbound_legacy_token());
+        assert!(!accounts::default_server().unwrap().token_ready());
+        assert!(accounts::bind_legacy_token_origin("https://gitlab.com").is_err());
+        assert!(no_storage.requests().is_empty());
     }
 
     #[test]

@@ -94,8 +94,32 @@ impl ResolvedServer {
     }
 }
 
-/// Returns a `ServerAuth` binding the legacy `token` secret to `origin` only if the legacy
-/// token is set and bound to that exact origin (scheme, host, and port).
+/// Returns `true` when the legacy `token` secret is set in Settings but has no explicitly
+/// confirmed origin binding recorded in storage yet.
+pub fn has_unbound_legacy_token() -> bool {
+    if !host::secret_is_set("token") {
+        return false;
+    }
+    match host::storage::get(LEGACY_TOKEN_ORIGIN_KEY) {
+        Ok(Some(v)) => git::normalize_origin(&v).is_none(),
+        Ok(None) | Err(_) => true,
+    }
+}
+
+/// Explicitly binds the existing legacy `token` secret to a canonical origin (`scheme://host[:port]`)
+/// after user confirmation. Fails if the binding cannot be persisted to storage.
+pub fn bind_legacy_token_origin(origin: &str) -> Result<String, String> {
+    if !host::secret_is_set("token") {
+        return Err("No legacy token is set in Settings › Plugins › GitLab.".into());
+    }
+    let parsed = git::server_from_setting(Some(origin))?;
+    host::storage::set(LEGACY_TOKEN_ORIGIN_KEY, &parsed.web).map_err(|e| e.to_string())?;
+    Ok(parsed.web)
+}
+
+/// Returns a `ServerAuth` binding the legacy `token` secret to `origin` ONLY if the legacy
+/// token is set AND an explicit origin binding matching that exact origin (scheme, host, port)
+/// is readable from storage. Missing or unreadable binding storage is treated as unauthenticated.
 fn legacy_token_binding_for(origin: &str) -> ServerAuth {
     let Some((_, _, canonical)) = git::normalize_origin(origin) else {
         return ServerAuth::Missing;
@@ -104,31 +128,17 @@ fn legacy_token_binding_for(origin: &str) -> ServerAuth {
         let _ = host::storage::delete(LEGACY_TOKEN_ORIGIN_KEY);
         return ServerAuth::Missing;
     }
-    let stored = host::storage::get(LEGACY_TOKEN_ORIGIN_KEY)
-        .ok()
-        .flatten()
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty());
-    match stored {
-        Some(bound_origin) => {
-            if git::same_origin(&bound_origin, &canonical) {
-                ServerAuth::Bound(TokenBinding {
-                    origin: canonical,
-                    secret_name: "token".into(),
-                    placeholder: DEFAULT_TOKEN_PLACEHOLDER.into(),
-                })
-            } else {
-                ServerAuth::Missing
-            }
-        }
-        None => {
-            let _ = host::storage::set(LEGACY_TOKEN_ORIGIN_KEY, &canonical);
-            ServerAuth::Bound(TokenBinding {
-                origin: canonical,
-                secret_name: "token".into(),
-                placeholder: DEFAULT_TOKEN_PLACEHOLDER.into(),
-            })
-        }
+    let Ok(Some(bound_origin)) = host::storage::get(LEGACY_TOKEN_ORIGIN_KEY) else {
+        return ServerAuth::Missing;
+    };
+    if git::same_origin(&bound_origin, &canonical) {
+        ServerAuth::Bound(TokenBinding {
+            origin: canonical,
+            secret_name: "token".into(),
+            placeholder: DEFAULT_TOKEN_PLACEHOLDER.into(),
+        })
+    } else {
+        ServerAuth::Missing
     }
 }
 

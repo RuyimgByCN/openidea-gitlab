@@ -520,6 +520,10 @@ title = "GitLab: Auto-Configure Current Project's GitLab Server"
 [[contributes.commands]]
 id = "test-connection"
 title = "GitLab: Test Connection"
+
+[[contributes.commands]]
+id = "bind-legacy-token"
+title = "GitLab: Confirm Legacy Token Server"
 category = "GitLab"
 
 [[contributes.commands]]
