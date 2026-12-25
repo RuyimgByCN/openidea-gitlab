@@ -535,24 +535,53 @@ const NON_GITLAB_HOSTS: &[&str] = &[
     "sourceforge.net",
 ];
 
-/// Detects an unconfigured Git remote that is likely a self-managed GitLab server.
-/// Skips well-known non-GitLab public hosts and hosts already present in `all_servers()`.
-pub fn detect_unconfigured_remote(
+pub fn is_non_gitlab_host(host: &str) -> bool {
+    NON_GITLAB_HOSTS.iter().any(|h| git::same_host(h, host))
+}
+
+/// Returns all unique candidate GitLab server remotes from a list of `(name, url)` git remotes,
+/// skipping well-known non-GitLab hosts (GitHub, Gitee, Bitbucket, etc.).
+/// Each item is `(remote_name, parsed_remote, is_ssh)`.
+pub fn candidate_project_remotes(
     remotes: &[(String, String)],
-) -> Option<(String, RemoteProject)> {
-    let configured = all_servers().unwrap_or_default();
-    let mut candidates: Vec<(String, RemoteProject)> = Vec::new();
+) -> Vec<(String, RemoteProject, bool)> {
+    let mut out: Vec<(String, RemoteProject, bool)> = Vec::new();
     for (name, url) in remotes {
         let Some(parsed) = git::parse_remote(url) else {
             continue;
         };
-        if NON_GITLAB_HOSTS
-            .iter()
-            .any(|h| git::same_host(h, &parsed.host))
-        {
+        if is_non_gitlab_host(&parsed.host) {
             continue;
         }
-        let already_configured = if git::is_ssh_remote(url) {
+        let is_ssh = git::is_ssh_remote(url);
+        if out.iter().any(|(_, existing, _)| {
+            if is_ssh {
+                git::same_host(&existing.host, &parsed.host)
+            } else {
+                git::same_origin(&existing.web, &parsed.web)
+            }
+        }) {
+            continue;
+        }
+        out.push((name.clone(), parsed, is_ssh));
+    }
+    // Prefer hosts containing "gitlab", then "origin"
+    out.sort_by_key(|(name, parsed, _)| {
+        let has_gitlab = !parsed.host.contains("gitlab");
+        let not_origin = name != "origin";
+        (has_gitlab, not_origin)
+    });
+    out
+}
+
+/// Detects an unconfigured Git remote that is likely a self-managed GitLab server.
+/// Skips well-known non-GitLab public hosts and origins already configured with a ready token.
+pub fn detect_unconfigured_remote(
+    remotes: &[(String, String)],
+) -> Option<(String, RemoteProject)> {
+    let configured = all_servers().unwrap_or_default();
+    for (name, parsed, is_ssh) in candidate_project_remotes(remotes) {
+        let already_configured = if is_ssh {
             configured
                 .iter()
                 .any(|s| s.token_ready() && git::same_host(&s.remote.host, &parsed.host))
@@ -561,17 +590,11 @@ pub fn detect_unconfigured_remote(
                 .iter()
                 .any(|s| s.token_ready() && git::same_origin(&s.remote.web, &parsed.web))
         };
-        if already_configured {
-            continue;
+        if !already_configured {
+            return Some((name, parsed));
         }
-        candidates.push((name.clone(), parsed));
     }
-    candidates
-        .iter()
-        .find(|(_, p)| p.host.contains("gitlab"))
-        .cloned()
-        .or_else(|| candidates.iter().find(|(n, _)| n == "origin").cloned())
-        .or_else(|| candidates.into_iter().next())
+    None
 }
 
 pub fn is_autoconfig_dismissed(host: &str) -> bool {

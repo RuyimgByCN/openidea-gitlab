@@ -2372,6 +2372,26 @@ fn parse_one_job(value: &Value) -> Option<Job> {
     })
 }
 
+/// Verifies connectivity and token validity by calling `GET /api/v4/user`.
+/// Returns `(username, display_name)`.
+pub fn current_user(server: &ResolvedServer) -> Result<(String, String), String> {
+    let value = send(server, "GET", "/user", None)?;
+    let username = value
+        .get("username")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let name = value
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or(&username)
+        .to_owned();
+    if username.is_empty() {
+        return Err("GitLab /user response did not include a username.".into());
+    }
+    Ok((username, name))
+}
+
 fn next_page(headers: &[(String, String)]) -> Option<String> {
     headers
         .iter()

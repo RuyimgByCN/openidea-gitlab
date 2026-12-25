@@ -576,6 +576,7 @@ impl Plugin for Gitlab {
             "manage-accounts" => self.manage_accounts(ctx),
             "import-credentials" => self.import_credentials(ctx),
             "configure-detected-server" => self.configure_detected_server(ctx, arg),
+            "test-connection" => self.test_connection(),
             "dismiss-server-prompt" => {
                 if let Some(host_name) = arg {
                     accounts::dismiss_autoconfig(host_name);
@@ -2964,56 +2965,295 @@ impl Gitlab {
         Ok(None)
     }
 
-    fn import_credentials(&mut self, ctx: &Invocation) -> Result<Option<String>, Error> {
-        let Some(source) = host::pick(
-            t("Import GitLab credentials from", "选择本机凭证来源"),
-            &[
-                PickItem::new(
-                    "git-helper",
-                    t(
-                        "Git Credential Helper (macOS Keychain / Windows Credential Manager)",
-                        "Git 凭据助手（系统钥匙串 / Windows 凭据管理器）",
-                    ),
-                )
-                .description(t(
-                    "Uses git credential fill for repository remotes or a custom host",
-                    "对当前仓库远程或指定域名调用 git credential fill",
-                )),
-                PickItem::new("glab", "glab CLI (~/.config/glab-cli/config.yml)").description(t(
-                    "Imports all logged-in GitLab hosts from glab",
-                    "批量导入 glab 已登录的所有 GitLab 服务器",
-                )),
-                PickItem::new("git-credentials", "~/.git-credentials").description(t(
-                    "Select GitLab hosts from ~/.git-credentials",
-                    "从 ~/.git-credentials 选择要导入的 GitLab 服务器",
-                )),
-            ],
-        )? else {
-            return Ok(None);
-        };
-
-        let discovered = match source.as_str() {
-            "glab" => accounts::discover_from_glab().map_err(explain_and_guide)?,
-            "git-credentials" => {
-                accounts::discover_from_git_credentials().map_err(explain_and_guide)?
+    fn collect_all_open_project_remotes(&self, ctx: &Invocation) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = Vec::new();
+        let mut push_unique = |remotes: Vec<(String, String)>| {
+            for (name, url) in remotes {
+                if !out.iter().any(|(n, u)| n == &name && u == &url) {
+                    out.push((name, url));
+                }
             }
-            "git-helper" => self.discover_from_git_helper(ctx)?,
-            _ => return Ok(None),
+        };
+        if let Some(project) = ctx.project() {
+            if let Some(focus) = focus_path(ctx)
+                && let Ok(Some(info)) = project.vcs_repository_at(&focus)
+            {
+                push_unique(info.remotes);
+            }
+            if let Ok(remotes) = project.vcs_remotes() {
+                push_unique(remotes);
+            }
+        }
+        if let Ok(projects) = host::projects() {
+            for project in projects {
+                if let Ok(remotes) = project.vcs_remotes() {
+                    push_unique(remotes);
+                }
+            }
+        }
+        out
+    }
+
+    /// Scans all 3 local credential sources (glab CLI, ~/.git-credentials, Git Credential Helper)
+    /// and returns `(discovered_accounts, diagnostic_notes)`.
+    fn scan_all_local_credentials(
+        &self,
+        ctx: &Invocation,
+        extra_origins: &[(String, bool)],
+    ) -> (Vec<accounts::DiscoveredAccount>, Vec<String>) {
+        let mut out: Vec<accounts::DiscoveredAccount> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        let mut push_account = |acc: accounts::DiscoveredAccount| {
+            if !accounts::is_non_gitlab_host(&acc.host)
+                && !out.iter().any(|e| git::same_origin(&e.url, &acc.url))
+            {
+                out.push(acc);
+            }
         };
 
-        if discovered.is_empty() {
-            return Ok(Some(
+        // 1. glab CLI (~/.config/glab-cli/config.yml)
+        match accounts::discover_from_glab() {
+            Ok(list) => {
+                let count = list.len();
+                for acc in list {
+                    push_account(acc);
+                }
+                notes.push(format!("glab CLI: {count}"));
+            }
+            Err(_) => {
+                notes.push(
+                    t(
+                        "glab CLI: not found or no fs permission",
+                        "glab CLI: 未找到配置文件或未授权读取",
+                    )
+                    .into(),
+                );
+            }
+        }
+
+        // 2. ~/.git-credentials
+        match accounts::discover_from_git_credentials() {
+            Ok(list) => {
+                let filtered: Vec<_> = list
+                    .into_iter()
+                    .filter(|a| !accounts::is_non_gitlab_host(&a.host))
+                    .collect();
+                let count = filtered.len();
+                for acc in filtered {
+                    push_account(acc);
+                }
+                notes.push(format!("~/.git-credentials: {count}"));
+            }
+            Err(_) => {
+                notes.push(
+                    t(
+                        "~/.git-credentials: not found or no fs permission",
+                        "~/.git-credentials: 未找到文件或未授权读取",
+                    )
+                    .into(),
+                );
+            }
+        }
+
+        // 3. Git Credential Helper (macOS Keychain / Windows Credential Manager)
+        let mut query_origins: Vec<(String, String, String)> = Vec::new();
+        let mut add_query = |url: &str| {
+            if let Ok(parsed) = git::server_from_setting(Some(url))
+                && !accounts::is_non_gitlab_host(&parsed.host)
+                && let Some((scheme, authority)) = git::origin_scheme_and_authority(&parsed.web)
+                && !query_origins
+                    .iter()
+                    .any(|(_, _, web)| git::same_origin(web, &parsed.web))
+            {
+                query_origins.push((scheme, authority, parsed.web));
+            }
+        };
+        for (origin, is_ssh) in extra_origins {
+            add_query(origin);
+            if *is_ssh && let Some(rest) = origin.strip_prefix("https://") {
+                add_query(&format!("http://{rest}"));
+            }
+        }
+        for (_, parsed, is_ssh) in
+            accounts::candidate_project_remotes(&self.collect_all_open_project_remotes(ctx))
+        {
+            add_query(&parsed.web);
+            if is_ssh && let Some(rest) = parsed.web.strip_prefix("https://") {
+                add_query(&format!("http://{rest}"));
+            }
+        }
+        if let Some(raw) = host::setting_string("server")
+            && !raw.trim().is_empty()
+        {
+            add_query(raw.trim());
+        }
+        if let Some(raw) = host::setting_string("extraServer")
+            && !raw.trim().is_empty()
+        {
+            add_query(raw.trim());
+        }
+        add_query("https://gitlab.com");
+
+        let args = vec![
+            "-c".into(),
+            "credential.interactive=never".into(),
+            "credential".into(),
+            "fill".into(),
+        ];
+        let mut helper_found = 0usize;
+        let mut helper_denied = false;
+        let mut queried_hosts: Vec<String> = Vec::new();
+        for (scheme, authority, web) in query_origins {
+            if authority.chars().any(char::is_control) {
+                continue;
+            }
+            queried_hosts.push(web.clone());
+            let stdin = format!("protocol={scheme}\nhost={authority}\n\n");
+            let res = match ctx.project() {
+                Some(project) => project.run_process("git", &args, Some(&stdin)),
+                None => host::run_process("git", &args, Some(&stdin)),
+            };
+            match res {
+                Ok(output) => {
+                    if output.status == Some(0)
+                        && let Some(token) = accounts::parse_git_credential_fill(&output.stdout)
+                        && let Ok(parsed) = git::server_from_setting(Some(&web))
+                    {
+                        helper_found += 1;
+                        push_account(accounts::DiscoveredAccount {
+                            url: parsed.web,
+                            host: parsed.host,
+                            source: "Git Credential Helper".into(),
+                            token,
+                        });
+                    }
+                }
+                Err(_) => {
+                    helper_denied = true;
+                    break;
+                }
+            }
+        }
+        if helper_denied {
+            notes.push(
                 t(
-                    "No usable credentials found from that source.",
-                    "未在该来源找到可用的凭证。",
+                    "Git Credential Helper: process:git permission not granted",
+                    "Git 凭据助手: 未授予 process:git 权限",
                 )
                 .into(),
+            );
+        } else {
+            notes.push(format!(
+                "Git Credential Helper ({}): {helper_found}",
+                queried_hosts.join(", ")
             ));
+        }
+
+        (out, notes)
+    }
+
+    fn verify_and_notify_server(&self, server: &ResolvedServer) {
+        match api::current_user(server) {
+            Ok((username, name)) => {
+                host::notify(
+                    NotificationLevel::Info,
+                    "GitLab",
+                    &format!(
+                        "✓ {} — {} @{username} ({name})",
+                        server.remote.web,
+                        t("Connected as", "已连接账号")
+                    ),
+                );
+            }
+            Err(err) => {
+                host::notify(
+                    NotificationLevel::Warning,
+                    "GitLab",
+                    &format!(
+                        "{} {} ({err})",
+                        t("Saved credentials for", "已保存凭证但连接校验失败："),
+                        server.remote.web
+                    ),
+                );
+            }
+        }
+    }
+
+    fn test_connection(&self) -> Result<Option<String>, Error> {
+        let servers = accounts::all_servers().map_err(Error::from)?;
+        if servers.is_empty() {
+            let msg = t("No GitLab servers configured.", "尚未配置任何 GitLab 服务器。");
+            host::notify(NotificationLevel::Warning, "GitLab", msg);
+            return Ok(Some(msg.into()));
+        }
+        let mut results = Vec::new();
+        let mut all_ok = true;
+        for server in &servers {
+            if !server.token_ready() {
+                all_ok = false;
+                results.push(format!(
+                    "✗ {} ({})",
+                    server.remote.web,
+                    t("no token bound", "未绑定令牌")
+                ));
+                continue;
+            }
+            match api::current_user(server) {
+                Ok((username, _)) => {
+                    results.push(format!("✓ {} (@{username})", server.remote.web));
+                }
+                Err(err) => {
+                    all_ok = false;
+                    results.push(format!("✗ {} ({err})", server.remote.web));
+                }
+            }
+        }
+        let summary = results.join(" | ");
+        host::notify(
+            if all_ok {
+                NotificationLevel::Info
+            } else {
+                NotificationLevel::Warning
+            },
+            "GitLab",
+            &summary,
+        );
+        Ok(Some(summary))
+    }
+
+    fn import_credentials(&mut self, ctx: &Invocation) -> Result<Option<String>, Error> {
+        let (mut discovered, mut notes) = self.scan_all_local_credentials(ctx, &[]);
+
+        if discovered.is_empty()
+            && let Some(raw) = host::input(
+                t(
+                    "No local credentials matched open projects. Enter a GitLab URL to query in Git Credential Helper (or Cancel)",
+                    "未在已打开项目中匹配到本机凭证。可输入自建 GitLab 地址继续在系统钥匙串中查询（或取消）",
+                ),
+                None,
+            )?
+            .filter(|s| !s.trim().is_empty())
+        {
+            let parsed = git::server_from_setting(Some(raw.trim())).map_err(Error::from)?;
+            let (extra, extra_notes) =
+                self.scan_all_local_credentials(ctx, &[(parsed.web, false)]);
+            discovered = extra;
+            notes = extra_notes;
+        }
+
+        if discovered.is_empty() {
+            let detail = format!(
+                "{} ({})",
+                t("No usable local GitLab credentials found.", "未找到可用的本机 GitLab 凭证。"),
+                notes.join("; ")
+            );
+            host::notify(NotificationLevel::Warning, "GitLab", &detail);
+            return Ok(Some(detail));
         }
 
         let items: Vec<_> = discovered
             .iter()
-            .map(|d| PickItem::new(&d.host, &d.url).description(&d.source))
+            .map(|d| PickItem::new(&d.url, &d.url).description(&d.source))
             .collect();
         let Some(selected) = host::pick_many(
             t(
@@ -3029,8 +3269,8 @@ impl Gitlab {
         }
 
         let mut imported = Vec::new();
-        for host_key in selected {
-            if let Some(entry) = discovered.iter().find(|d| d.host == host_key) {
+        for url_key in selected {
+            if let Some(entry) = discovered.iter().find(|d| d.url == url_key) {
                 let acc = accounts::add_account(&entry.url, Some(&entry.host), &entry.token)
                     .map_err(Error::from)?;
                 imported.push(acc.web);
@@ -3148,57 +3388,85 @@ impl Gitlab {
         ctx: &Invocation,
         arg: Option<&str>,
     ) -> Result<Option<String>, Error> {
-        let detected_web = arg
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .or_else(|| {
-                let project = ctx.project()?;
-                let remotes = project.vcs_remotes().ok()?;
-                accounts::detect_unconfigured_remote(&remotes).map(|(_, p)| p.web)
-            });
+        let mut detected_is_ssh = false;
+        let detected_web = if let Some(explicit) = arg.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(explicit.to_owned())
+        } else {
+            let remotes = self.collect_all_open_project_remotes(ctx);
+            let candidates = accounts::candidate_project_remotes(&remotes);
+            if candidates.is_empty() {
+                host::input(
+                    t(
+                        "No self-managed GitLab remote detected in open projects. Enter GitLab server URL (e.g. https://gitlab.example.com)",
+                        "未在已打开项目中检测到 GitLab 远程地址。请输入 GitLab 私服地址（如 https://gitlab.example.com）",
+                    ),
+                    None,
+                )?
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+            } else if candidates.len() == 1 {
+                detected_is_ssh = candidates[0].2;
+                Some(candidates[0].1.web.clone())
+            } else {
+                let configured = accounts::all_servers().unwrap_or_default();
+                let items: Vec<_> = candidates
+                    .iter()
+                    .map(|(rname, parsed, is_ssh)| {
+                        let ready = configured.iter().any(|s| {
+                            s.token_ready()
+                                && if *is_ssh {
+                                    git::same_host(&s.remote.host, &parsed.host)
+                                } else {
+                                    git::same_origin(&s.remote.web, &parsed.web)
+                                }
+                        });
+                        let status = if ready {
+                            t("configured", "已配置")
+                        } else {
+                            t("not configured", "未配置")
+                        };
+                        PickItem::new(&parsed.web, &parsed.web)
+                            .description(&format!("{rname} · {status}"))
+                    })
+                    .collect();
+                let chosen = host::pick(
+                    t(
+                        "Detected project GitLab servers",
+                        "检测到以下项目 GitLab 服务器",
+                    ),
+                    &items,
+                )?;
+                if let Some(ref web) = chosen
+                    && let Some((_, _, is_ssh)) =
+                        candidates.iter().find(|(_, p, _)| &p.web == web)
+                {
+                    detected_is_ssh = *is_ssh;
+                }
+                chosen
+            }
+        };
         let Some(server_url) = detected_web else {
-            return self.manage_accounts(ctx);
+            return Ok(None);
         };
         let parsed = git::server_from_setting(Some(&server_url)).map_err(Error::from)?;
 
-        // 1. Try local machine credentials first (glab CLI or Git Credential Helper)
-        let mut found_token: Option<(String, String)> = None;
-        if let Ok(glab_list) = accounts::discover_from_glab()
-            && let Some(hit) = glab_list
-                .into_iter()
-                .find(|d| git::same_origin(&d.url, &parsed.web))
-        {
-            found_token = Some((hit.token, "glab CLI".into()));
-        }
-        if found_token.is_none()
-            && let Some((scheme, authority)) = git::origin_scheme_and_authority(&parsed.web)
-        {
-            let stdin = format!("protocol={scheme}\nhost={authority}\n\n");
-            let args = vec![
-                "-c".into(),
-                "credential.interactive=never".into(),
-                "credential".into(),
-                "fill".into(),
-            ];
-            let out = match ctx.project() {
-                Some(project) => project.run_process("git", &args, Some(&stdin)).ok(),
-                None => host::run_process("git", &args, Some(&stdin)).ok(),
-            };
-            if let Some(output) = out
-                && output.status == Some(0)
-                && let Some(tok) = accounts::parse_git_credential_fill(&output.stdout)
-            {
-                found_token = Some((tok, "Git Credential Helper".into()));
-            }
-        }
+        // 1. Automatically check all 3 local credential sources for this exact origin
+        let (discovered, _) =
+            self.scan_all_local_credentials(ctx, &[(parsed.web.clone(), detected_is_ssh)]);
+        let matched = discovered
+            .into_iter()
+            .find(|d| {
+                git::same_origin(&d.url, &parsed.web)
+                    || (detected_is_ssh && git::same_host(&d.host, &parsed.host))
+            });
 
-        if let Some((token, source)) = found_token
+        if let Some(hit) = matched
             && host::confirm(
                 &format!(
-                    "{} {} ({source})?",
+                    "{} {} ({})?",
                     t("Import detected credentials for", "导入检测到的本机凭证："),
-                    parsed.web
+                    hit.url,
+                    hit.source
                 ),
                 t(
                     "The token will be stored securely in OpenIDEA's OS keychain.",
@@ -3206,16 +3474,21 @@ impl Gitlab {
                 ),
             )?
         {
-            let acc = accounts::add_account(&parsed.web, Some(&parsed.host), &token)
+            let acc = accounts::add_account(&hit.url, Some(&hit.host), &hit.token)
                 .map_err(Error::from)?;
             self.repos = None;
             self.meta_cache.clear();
             self.last_auto_review_branch = None;
-            host::notify(
-                NotificationLevel::Info,
-                "GitLab",
-                &format!("{} {}", t("Configured GitLab server", "已自动配置 GitLab 服务器"), acc.web),
-            );
+            let remote = git::server_from_setting(Some(&acc.web)).map_err(Error::from)?;
+            if let Ok(Some(srv)) = accounts::resolve_for_remote(&remote) {
+                self.verify_and_notify_server(&srv);
+            } else {
+                host::notify(
+                    NotificationLevel::Info,
+                    "GitLab",
+                    &format!("{} {}", t("Configured GitLab server", "已自动配置 GitLab 服务器"), acc.web),
+                );
+            }
             host::refresh_view(MR_VIEW);
             host::refresh_view(PIPE_VIEW);
             host::refresh_view(ISSUE_VIEW);
@@ -3261,11 +3534,16 @@ impl Gitlab {
                 self.repos = None;
                 self.meta_cache.clear();
                 self.last_auto_review_branch = None;
-                host::notify(
-                    NotificationLevel::Info,
-                    "GitLab",
-                    &format!("{} {}", t("Configured GitLab server", "已配置 GitLab 服务器"), acc.web),
-                );
+                let remote = git::server_from_setting(Some(&acc.web)).map_err(Error::from)?;
+                if let Ok(Some(srv)) = accounts::resolve_for_remote(&remote) {
+                    self.verify_and_notify_server(&srv);
+                } else {
+                    host::notify(
+                        NotificationLevel::Info,
+                        "GitLab",
+                        &format!("{} {}", t("Configured GitLab server", "已配置 GitLab 服务器"), acc.web),
+                    );
+                }
                 host::refresh_view(MR_VIEW);
                 host::refresh_view(PIPE_VIEW);
                 host::refresh_view(ISSUE_VIEW);
@@ -3285,75 +3563,6 @@ impl Gitlab {
             }
             _ => Ok(None),
         }
-    }
-
-    fn discover_from_git_helper(
-        &self,
-        ctx: &Invocation,
-    ) -> Result<Vec<accounts::DiscoveredAccount>, Error> {
-        let mut candidates: Vec<(String, String, String)> = Vec::new();
-        if let Some(project) = ctx.project()
-            && let Ok(remotes) = project.vcs_remotes()
-        {
-            for (_, url) in remotes {
-                if let Some(parsed) = git::parse_remote(&url)
-                    && let Some((scheme, authority)) =
-                        git::origin_scheme_and_authority(&parsed.web)
-                    && !candidates
-                        .iter()
-                        .any(|(_, _, web)| git::same_origin(web, &parsed.web))
-                {
-                    candidates.push((scheme, authority, parsed.web));
-                }
-            }
-        }
-        if candidates.is_empty() {
-            let Some(raw) = host::input(
-                t(
-                    "GitLab server URL to look up in Git Credential Helper",
-                    "输入要在 Git 凭据助手中查询的 GitLab 地址",
-                ),
-                Some("https://gitlab.com"),
-            )?
-            .filter(|s| !s.trim().is_empty()) else {
-                return Ok(Vec::new());
-            };
-            let parsed = git::server_from_setting(Some(raw.trim())).map_err(Error::from)?;
-            if let Some((scheme, authority)) = git::origin_scheme_and_authority(&parsed.web) {
-                candidates.push((scheme, authority, parsed.web));
-            }
-        }
-        let args = vec![
-            "-c".into(),
-            "credential.interactive=never".into(),
-            "credential".into(),
-            "fill".into(),
-        ];
-        let mut out = Vec::new();
-        for (scheme, authority, web) in candidates {
-            if authority.chars().any(char::is_control) {
-                continue;
-            }
-            let stdin = format!("protocol={scheme}\nhost={authority}\n\n");
-            let output = match ctx.project() {
-                Some(project) => project
-                    .run_process("git", &args, Some(&stdin))
-                    .map_err(explain_and_guide)?,
-                None => host::run_process("git", &args, Some(&stdin)).map_err(explain_and_guide)?,
-            };
-            if output.status == Some(0)
-                && let Some(token) = accounts::parse_git_credential_fill(&output.stdout)
-                && let Ok(parsed) = git::server_from_setting(Some(&web))
-            {
-                out.push(accounts::DiscoveredAccount {
-                    url: parsed.web,
-                    host: parsed.host,
-                    source: "git-credential".into(),
-                    token,
-                });
-            }
-        }
-        Ok(out)
     }
 
     // ─── Core Commands (Open/Copy, MR, Issue, Snippet, Share) ─────────────────
@@ -6512,5 +6721,33 @@ mod tests {
         assert_ne!(a1.id, a2.id);
         assert_eq!(a1.web, "https://git.corp.local");
         assert_eq!(a2.web, "https://git.corp.local:8443");
+    }
+
+    #[test]
+    fn test_connection_verifies_user_endpoint_and_candidate_remotes() {
+        let host = host();
+        host.set_setting("server", "\"https://gitlab.com\"");
+        host.on_fetch(|request| {
+            assert!(request.url.ends_with("/api/v4/user"));
+            assert_eq!(token_header(request), Some("test-token"));
+            Ok(respond(200, r#"{"username":"alice","name":"Alice"}"#))
+        });
+        let mut plugin = Gitlab::default();
+        let res = plugin
+            .run_command("test-connection", &host.invocation(), None)
+            .unwrap()
+            .unwrap();
+        assert!(res.contains("https://gitlab.com"));
+        assert!(res.contains("@alice"));
+
+        let cands = accounts::candidate_project_remotes(&[
+            ("gh".into(), "https://github.com/a/b.git".into()),
+            ("corp".into(), "gitlab@git.internal:team/svc.git".into()),
+            ("origin".into(), "http://10.0.0.5:8080/team/web.git".into()),
+        ]);
+        assert_eq!(cands.len(), 2);
+        assert_eq!(cands[0].1.web, "http://10.0.0.5:8080");
+        assert_eq!(cands[1].1.web, "https://git.internal");
+        assert!(cands[1].2);
     }
 }

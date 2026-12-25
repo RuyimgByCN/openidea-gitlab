@@ -84,7 +84,7 @@ title = "GitLab"
 schema = "settings.schema.json"
 
 [[contributes.settings.pages.actions]]
-title = "Detect & Configure Project Server"
+title = "Detect Project Server"
 command = "configure-detected-server"
 
 [[contributes.settings.pages.actions]]
@@ -92,12 +92,12 @@ title = "Import Local Credentials"
 command = "import-credentials"
 
 [[contributes.settings.pages.actions]]
-title = "Manage Accounts"
-command = "manage-accounts"
+title = "Test Connection"
+command = "test-connection"
 
 [[contributes.settings.pages.actions]]
-title = "Create Access Token"
-command = "create-token"
+title = "Manage Accounts"
+command = "manage-accounts"
 
 [[contributes.cloneSources]]
 id = "gitlab"
@@ -516,6 +516,10 @@ category = "GitLab"
 [[contributes.commands]]
 id = "configure-detected-server"
 title = "GitLab: Auto-Configure Current Project's GitLab Server"
+
+[[contributes.commands]]
+id = "test-connection"
+title = "GitLab: Test Connection"
 category = "GitLab"
 
 [[contributes.commands]]
