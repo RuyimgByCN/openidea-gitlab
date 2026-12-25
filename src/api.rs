@@ -152,6 +152,39 @@ pub struct AwardEmoji {
     pub user: String,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MrApprovals {
+    pub approved: bool,
+    pub approvals_required: u32,
+    pub approvals_left: u32,
+    pub approved_by: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PipelineSchedule {
+    pub id: u64,
+    pub description: String,
+    pub git_ref: String,
+    pub cron: String,
+    pub active: bool,
+    pub next_run_at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackageInfo {
+    pub id: u64,
+    pub name: String,
+    pub version: String,
+    pub package_type: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegistryRepo {
+    pub id: u64,
+    pub path: String,
+    pub location: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotePosition {
     pub old_path: Option<String>,
@@ -1187,8 +1220,22 @@ pub fn cancel_pipeline(server: &ResolvedServer, id: u64, pipeline_id: u64) -> Re
     parse_one_pipeline(&value).ok_or_else(|| "GitLab did not return the pipeline".to_owned())
 }
 
-pub fn create_pipeline(server: &ResolvedServer, id: u64, git_ref: &str) -> Result<Pipeline, String> {
-    let body = json!({ "ref": git_ref }).to_string();
+pub fn create_pipeline_with_vars(
+    server: &ResolvedServer,
+    id: u64,
+    git_ref: &str,
+    vars: &[(String, String)],
+) -> Result<Pipeline, String> {
+    let mut payload = serde_json::Map::new();
+    payload.insert("ref".into(), json!(git_ref));
+    if !vars.is_empty() {
+        let items: Vec<Value> = vars
+            .iter()
+            .map(|(k, v)| json!({ "key": k, "value": v }))
+            .collect();
+        payload.insert("variables".into(), Value::Array(items));
+    }
+    let body = Value::Object(payload).to_string();
     let value = send(
         server,
         "POST",
@@ -1196,6 +1243,290 @@ pub fn create_pipeline(server: &ResolvedServer, id: u64, git_ref: &str) -> Resul
         Some(body.into_bytes()),
     )?;
     parse_one_pipeline(&value).ok_or_else(|| "GitLab did not return the pipeline".to_owned())
+}
+
+pub fn pipeline_schedules(
+    server: &ResolvedServer,
+    id: u64,
+) -> Result<Vec<PipelineSchedule>, String> {
+    let body = get(
+        server,
+        &format!("/projects/{id}/pipeline_schedules?per_page=50"),
+    )?;
+    let value: Value = serde_json::from_str(&body)
+        .map_err(|_| "GitLab returned pipeline schedules that are not JSON".to_owned())?;
+    let Some(items) = value.as_array() else {
+        return Err(gitlab_message(&value)
+            .unwrap_or_else(|| "GitLab returned pipeline schedules that are not a list".into()));
+    };
+    Ok(items
+        .iter()
+        .filter_map(|v| {
+            Some(PipelineSchedule {
+                id: v.get("id")?.as_u64()?,
+                description: v
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                git_ref: v
+                    .get("ref")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                cron: v
+                    .get("cron")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                active: v.get("active").and_then(Value::as_bool).unwrap_or(false),
+                next_run_at: v
+                    .get("next_run_at")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+            })
+        })
+        .collect())
+}
+
+pub fn play_pipeline_schedule(
+    server: &ResolvedServer,
+    id: u64,
+    schedule_id: u64,
+) -> Result<(), String> {
+    let _ = send(
+        server,
+        "POST",
+        &format!("/projects/{id}/pipeline_schedules/{schedule_id}/play"),
+        None,
+    )?;
+    Ok(())
+}
+
+pub fn mr_approvals(
+    server: &ResolvedServer,
+    id: u64,
+    iid: u64,
+) -> Result<MrApprovals, String> {
+    let body = get(
+        server,
+        &format!("/projects/{id}/merge_requests/{iid}/approvals"),
+    )?;
+    let value: Value = serde_json::from_str(&body)
+        .map_err(|_| "GitLab returned approvals that are not JSON".to_owned())?;
+    let approved_by = value
+        .get("approved_by")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|entry| {
+                    let user = entry.get("user").unwrap_or(entry);
+                    user.get("name")
+                        .or_else(|| user.get("username"))
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(MrApprovals {
+        approved: value
+            .get("approved")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        approvals_required: value
+            .get("approvals_required")
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as u32,
+        approvals_left: value
+            .get("approvals_left")
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as u32,
+        approved_by,
+    })
+}
+
+pub fn update_mr_metadata(
+    server: &ResolvedServer,
+    id: u64,
+    iid: u64,
+    assignee_ids: Option<&[u64]>,
+    reviewer_ids: Option<&[u64]>,
+    labels: Option<&[String]>,
+    milestone_id: Option<u64>,
+) -> Result<MergeRequest, String> {
+    let mut payload = serde_json::Map::new();
+    if let Some(a) = assignee_ids {
+        payload.insert("assignee_ids".into(), json!(a));
+    }
+    if let Some(r) = reviewer_ids {
+        payload.insert("reviewer_ids".into(), json!(r));
+    }
+    if let Some(l) = labels {
+        payload.insert("labels".into(), json!(l.join(",")));
+    }
+    if let Some(m) = milestone_id {
+        payload.insert("milestone_id".into(), json!(m));
+    }
+    let body = Value::Object(payload).to_string();
+    let value = send(
+        server,
+        "PUT",
+        &format!("/projects/{id}/merge_requests/{iid}"),
+        Some(body.into_bytes()),
+    )?;
+    parse_one_merge_request(&value)
+        .ok_or_else(|| "GitLab did not return the updated merge request".to_owned())
+}
+
+pub fn update_issue_metadata(
+    server: &ResolvedServer,
+    id: u64,
+    iid: u64,
+    assignee_ids: Option<&[u64]>,
+    labels: Option<&[String]>,
+    milestone_id: Option<u64>,
+) -> Result<Issue, String> {
+    let mut payload = serde_json::Map::new();
+    if let Some(a) = assignee_ids {
+        payload.insert("assignee_ids".into(), json!(a));
+    }
+    if let Some(l) = labels {
+        payload.insert("labels".into(), json!(l.join(",")));
+    }
+    if let Some(m) = milestone_id {
+        payload.insert("milestone_id".into(), json!(m));
+    }
+    let body = Value::Object(payload).to_string();
+    let value = send(
+        server,
+        "PUT",
+        &format!("/projects/{id}/issues/{iid}"),
+        Some(body.into_bytes()),
+    )?;
+    parse_one_issue(&value).ok_or_else(|| "GitLab did not return the updated issue".to_owned())
+}
+
+pub fn packages(server: &ResolvedServer, id: u64) -> Result<Vec<PackageInfo>, String> {
+    let body = get(
+        server,
+        &format!("/projects/{id}/packages?order_by=created_at&sort=desc&per_page=30"),
+    )?;
+    let value: Value = serde_json::from_str(&body)
+        .map_err(|_| "GitLab returned packages that are not JSON".to_owned())?;
+    let Some(items) = value.as_array() else {
+        return Err(gitlab_message(&value)
+            .unwrap_or_else(|| "GitLab returned packages that are not a list".into()));
+    };
+    Ok(items
+        .iter()
+        .filter_map(|v| {
+            Some(PackageInfo {
+                id: v.get("id")?.as_u64()?,
+                name: v.get("name")?.as_str()?.to_owned(),
+                version: v
+                    .get("version")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                package_type: v
+                    .get("package_type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+            })
+        })
+        .collect())
+}
+
+pub fn registry_repositories(
+    server: &ResolvedServer,
+    id: u64,
+) -> Result<Vec<RegistryRepo>, String> {
+    let body = get(
+        server,
+        &format!("/projects/{id}/registry/repositories?per_page=30"),
+    )?;
+    let value: Value = serde_json::from_str(&body)
+        .map_err(|_| "GitLab returned container repositories that are not JSON".to_owned())?;
+    let Some(items) = value.as_array() else {
+        return Err(gitlab_message(&value).unwrap_or_else(|| {
+            "GitLab returned container repositories that are not a list".into()
+        }));
+    };
+    Ok(items
+        .iter()
+        .filter_map(|v| {
+            Some(RegistryRepo {
+                id: v.get("id")?.as_u64()?,
+                path: v.get("path")?.as_str()?.to_owned(),
+                location: v
+                    .get("location")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+            })
+        })
+        .collect())
+}
+
+/// Strips ANSI CSI/OSC escape sequences and GitLab CI section markers from job logs.
+pub fn strip_ansi(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == 0x1b {
+            i += 1;
+            if i < bytes.len() && bytes[i] == b'[' {
+                i += 1;
+                while i < bytes.len() && !(0x40..=0x7e).contains(&bytes[i]) {
+                    i += 1;
+                }
+                if i < bytes.len() {
+                    i += 1;
+                }
+            } else if i < bytes.len() && bytes[i] == b']' {
+                i += 1;
+                while i < bytes.len() && bytes[i] != 0x07 {
+                    if bytes[i] == 0x1b && i + 1 < bytes.len() && bytes[i + 1] == b'\\' {
+                        i += 2;
+                        break;
+                    }
+                    i += 1;
+                }
+                if i < bytes.len() && bytes[i] == 0x07 {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        let ch = input[i..].chars().next().unwrap();
+        if ch != '\r' {
+            out.push(ch);
+        }
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// Parses multiline `KEY=VALUE` lines for pipeline variables.
+pub fn parse_pipeline_vars(raw: &str) -> Vec<(String, String)> {
+    raw.lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                return None;
+            }
+            let (k, v) = line.split_once('=')?;
+            let k = k.trim();
+            if k.is_empty() {
+                return None;
+            }
+            Some((k.to_owned(), v.trim().to_owned()))
+        })
+        .collect()
 }
 
 pub fn create_snippet(

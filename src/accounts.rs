@@ -263,3 +263,230 @@ pub fn resolve_for_remote(remote: RemoteProject) -> Result<ResolvedServer, Strin
         token_placeholder: DEFAULT_TOKEN_PLACEHOLDER.into(),
     })
 }
+
+/// A GitLab server credential discovered from local machine tooling (never persisted in plaintext).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiscoveredAccount {
+    pub url: String,
+    pub host: String,
+    pub source: String,
+    pub token: String,
+}
+
+/// Parses `~/.config/glab-cli/config.yml` `hosts:` entries into discovered accounts.
+pub fn parse_glab_config(yaml: &str) -> Vec<DiscoveredAccount> {
+    let mut out = Vec::new();
+    let mut in_hosts = false;
+    let mut current_host: Option<String> = None;
+    let mut current_host_indent: usize = 0;
+    let mut current_token: Option<String> = None;
+    let mut current_proto: Option<String> = None;
+
+    let flush = |out: &mut Vec<DiscoveredAccount>,
+                 host: &mut Option<String>,
+                 token: &mut Option<String>,
+                 proto: &mut Option<String>| {
+        if let (Some(h), Some(t)) = (host.take(), token.take()) {
+            let h = h.trim().trim_matches('"').trim_matches('\'');
+            let t = t.trim().trim_matches('"').trim_matches('\'');
+            if !h.is_empty() && !t.is_empty() {
+                let scheme = match proto.take().as_deref() {
+                    Some("http") => "http",
+                    _ => "https",
+                };
+                let url = if h.starts_with("http://") || h.starts_with("https://") {
+                    h.trim_end_matches('/').to_owned()
+                } else {
+                    format!("{scheme}://{h}")
+                };
+                if let Ok(parsed) = git::server_from_setting(Some(&url)) {
+                    out.push(DiscoveredAccount {
+                        url: parsed.web,
+                        host: parsed.host,
+                        source: "glab".into(),
+                        token: t.to_owned(),
+                    });
+                }
+            }
+        }
+        *proto = None;
+    };
+
+    for raw_line in yaml.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indent = raw_line.len() - raw_line.trim_start_matches(' ').len();
+        if indent == 0 {
+            flush(&mut out, &mut current_host, &mut current_token, &mut current_proto);
+            in_hosts = trimmed == "hosts:" || trimmed.starts_with("hosts:");
+            current_host_indent = 0;
+            continue;
+        }
+        if !in_hosts {
+            continue;
+        }
+        if let Some((key, val)) = trimmed.split_once(':') {
+            let key = key.trim().trim_matches('"').trim_matches('\'');
+            let val = val.trim();
+            if val.is_empty() && (current_host.is_none() || indent <= current_host_indent) {
+                flush(&mut out, &mut current_host, &mut current_token, &mut current_proto);
+                current_host = Some(key.to_owned());
+                current_host_indent = indent;
+            } else if current_host.is_some() && indent > current_host_indent {
+                let val_clean = val
+                    .split(" #")
+                    .next()
+                    .unwrap_or(val)
+                    .trim()
+                    .trim_matches('"')
+                    .trim_matches('\'');
+                match key {
+                    "token" if !val_clean.is_empty() => current_token = Some(val_clean.to_owned()),
+                    "api_protocol" if !val_clean.is_empty() => {
+                        current_proto = Some(val_clean.to_ascii_lowercase())
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    flush(&mut out, &mut current_host, &mut current_token, &mut current_proto);
+    out
+}
+
+/// Parses `~/.git-credentials` lines (`https://user:token@host[:port][/path]`).
+pub fn parse_git_credentials(text: &str) -> Vec<DiscoveredAccount> {
+    let mut out = Vec::new();
+    let mut seen_hosts = std::collections::HashSet::new();
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((scheme, rest)) = line.split_once("://") else {
+            continue;
+        };
+        if scheme != "https" && scheme != "http" {
+            continue;
+        }
+        let Some((userinfo, host_and_path)) = rest.split_once('@') else {
+            continue;
+        };
+        let Some((_, raw_pass)) = userinfo.split_once(':') else {
+            continue;
+        };
+        let token = percent_decode(raw_pass);
+        if token.trim().is_empty() {
+            continue;
+        }
+        let hostport = host_and_path.split('/').next().unwrap_or("").trim();
+        if hostport.is_empty() {
+            continue;
+        }
+        let url = format!("{scheme}://{hostport}");
+        if let Ok(parsed) = git::server_from_setting(Some(&url))
+            && seen_hosts.insert(parsed.host.clone())
+        {
+            out.push(DiscoveredAccount {
+                url: parsed.web,
+                host: parsed.host,
+                source: "git-credentials".into(),
+                token,
+            });
+        }
+    }
+    out
+}
+
+/// Extracts `password=<token>` from `git credential fill` stdout.
+pub fn parse_git_credential_fill(stdout: &str) -> Option<String> {
+    for line in stdout.lines() {
+        if let Some(pass) = line.strip_prefix("password=") {
+            let trimmed = pass.trim_end_matches('\r');
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3])
+            && let Ok(val) = u8::from_str_radix(hex, 16)
+        {
+            out.push(val);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+pub fn discover_from_glab() -> Result<Vec<DiscoveredAccount>, openidea_plugin::Error> {
+    let content = host::fs::read_file("~/.config/glab-cli/config.yml")?;
+    Ok(parse_glab_config(&content))
+}
+
+pub fn discover_from_git_credentials() -> Result<Vec<DiscoveredAccount>, openidea_plugin::Error> {
+    let content = host::fs::read_file("~/.git-credentials")?;
+    Ok(parse_git_credentials(&content))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_glab_cli_multi_host_config() {
+        let yaml = r#"
+git_protocol: ssh
+hosts:
+  gitlab.com:
+    token: glpat-abc123
+    api_protocol: https
+  git.corp.local:
+    token: "glpat-corp456"
+    api_protocol: http
+  empty.example.com:
+    token: ""
+"#;
+        let found = parse_glab_config(yaml);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].url, "https://gitlab.com");
+        assert_eq!(found[0].token, "glpat-abc123");
+        assert_eq!(found[1].url, "http://git.corp.local");
+        assert_eq!(found[1].token, "glpat-corp456");
+    }
+
+    #[test]
+    fn parses_git_credentials_with_percent_decoding() {
+        let text = "\
+https://oauth2:glpat-a%2Fb@gitlab.example.com:8443/group/repo.git
+http://user:secret123@git.internal
+";
+        let found = parse_git_credentials(text);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].url, "https://gitlab.example.com:8443");
+        assert_eq!(found[0].token, "glpat-a/b");
+        assert_eq!(found[1].url, "http://git.internal");
+        assert_eq!(found[1].token, "secret123");
+    }
+
+    #[test]
+    fn parses_git_credential_fill_output() {
+        let out = "protocol=https\nhost=gitlab.com\nusername=oauth2\npassword=glpat-xyz\n";
+        assert_eq!(parse_git_credential_fill(out).as_deref(), Some("glpat-xyz"));
+        assert_eq!(parse_git_credential_fill("protocol=https\n"), None);
+    }
+}

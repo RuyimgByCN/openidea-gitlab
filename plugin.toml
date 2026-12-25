@@ -1,6 +1,6 @@
 id = "ruyimg.gitlab"
 name = "GitLab"
-version = "0.2.0"
+version = "0.3.0"
 description = "GitLab.com and self-managed GitLab in OpenIDEA. Supports multi-instance accounts, Get from Version Control, merge request inline code review, rich MR/Issue detail tabs, CI/CD pipeline job logs & polling, and Git Log / Branch menus."
 authors = ["RuyimgByCN"]
 license = "Apache-2.0"
@@ -27,10 +27,13 @@ activation = [
 [capabilities]
 required = ["vcs.read", "project.read", "editor.read", "net:gitlab.com", "secrets", "storage"]
 optional = [
+  "net:ask",
   "net:setting:server",
   "net.http:setting:server",
   "net:setting:extraServer",
   "net.http:setting:extraServer",
+  "fs.read:~/.config/glab-cli",
+  "fs.read:~/.git-credentials",
   "clipboard",
   "process:git",
   "events",
@@ -41,10 +44,13 @@ optional = [
 
 [capabilities.reasons]
 "net:gitlab.com" = "Loads gitlab.com projects, merge requests, inline diffs, pipelines, CI lint, to-dos and issues."
+"net:ask" = "Connects to any additional self-managed HTTPS GitLab servers configured via Manage Accounts or credential import (asks once per host)."
 "net:setting:server" = "Calls the self-managed GitLab URL from Settings."
 "net.http:setting:server" = "Calls that server when its URL is plain HTTP."
 "net:setting:extraServer" = "Calls the optional second self-managed GitLab URL from Settings."
 "net.http:setting:extraServer" = "Calls that second server when its URL is plain HTTP."
+"fs.read:~/.config/glab-cli" = "Imports logged-in GitLab hosts and tokens from glab CLI config.yml on user request."
+"fs.read:~/.git-credentials" = "Imports selected GitLab hosts and tokens from ~/.git-credentials on user request."
 "secrets" = "Sends the personal access token on GitLab requests. The plugin never reads it."
 "storage" = "Remembers multi-instance server metadata, view filters, viewed marks, MR cache and clone protocol."
 "clipboard" = "Copies GitLab links for files, commits, merge requests, pipelines and issues."
@@ -82,6 +88,12 @@ id = "detail"
 title = "GitLab Detail"
 icon = "icon.svg"
 web = "web/detail.html"
+
+[[contributes.webTabs]]
+id = "create-mr"
+title = "New Merge Request"
+icon = "icon.svg"
+web = "web/create-mr.html"
 
 [[contributes.views]]
 id = "merge-requests"
@@ -152,6 +164,13 @@ inputSchema = "schemas/mcp_search_issues.json"
 readOnly = true
 destructive = false
 
+[[contributes.mcpTools]]
+name = "add_mr_draft_note"
+description = "Save an AI code-review comment as a pending GitLab MR Draft Note (not published until a human submits the review)."
+inputSchema = "schemas/mcp_add_mr_draft_note.json"
+readOnly = false
+destructive = false
+
 [[contributes.providers]]
 kinds = ["hover-actions"]
 languages = ["yaml"]
@@ -207,7 +226,12 @@ category = "GitLab"
 
 [[contributes.commands]]
 id = "create-merge-request"
-title = "GitLab: Create Merge Request"
+title = "GitLab: Create Merge Request (Quick)"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "create-merge-request-form"
+title = "GitLab: Create Merge Request (Form)"
 category = "GitLab"
 
 [[contributes.commands]]
@@ -401,6 +425,21 @@ title = "GitLab: Run Pipeline"
 category = "GitLab"
 
 [[contributes.commands]]
+id = "run-pipeline-schedule"
+title = "GitLab: Run Pipeline Schedule"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "browse-packages"
+title = "GitLab: Browse Package Registry"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "browse-registry"
+title = "GitLab: Browse Container Registry"
+category = "GitLab"
+
+[[contributes.commands]]
 id = "watch-pipeline"
 title = "GitLab: Watch Pipeline Status"
 category = "GitLab"
@@ -443,6 +482,11 @@ category = "GitLab"
 [[contributes.commands]]
 id = "manage-accounts"
 title = "GitLab: Manage Accounts"
+category = "GitLab"
+
+[[contributes.commands]]
+id = "import-credentials"
+title = "GitLab: Import Accounts from Machine Credentials"
 category = "GitLab"
 
 [[contributes.commands]]
@@ -498,7 +542,7 @@ submenu = "GitLab"
 
 [[contributes.menus]]
 menu = "tools"
-command = "create-merge-request"
+command = "create-merge-request-form"
 
 [[contributes.menus]]
 menu = "tools"
@@ -507,6 +551,10 @@ command = "share-project"
 [[contributes.menus]]
 menu = "tools"
 command = "manage-accounts"
+
+[[contributes.menus]]
+menu = "tools"
+command = "import-credentials"
 
 [[contributes.menus]]
 menu = "tools"

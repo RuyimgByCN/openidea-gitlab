@@ -240,6 +240,14 @@
           if (d.draft) meta.append(el("span", "pill draft", label("draft", "Draft")));
           if (d.has_conflicts) meta.append(el("span", "pill conflict", label("conflicts", "Conflicts")));
           if (d.pipeline_status) meta.append(el("span", `pill ${d.pipeline_status}`, `CI: ${d.pipeline_status}`));
+          if (d.approvals) {
+            const req = d.approvals.approvals_required || 0;
+            const got = (d.approvals.approved_by || []).length;
+            const cls = d.approvals.approved ? "pill success" : "pill";
+            const txt = req > 0 ? `Approved ${got}/${req}` : `Approved ${got}`;
+            const tip = got > 0 ? ` (${d.approvals.approved_by.join(", ")})` : "";
+            meta.append(el("span", cls, txt + tip));
+          }
           if (d.author) meta.append(el("span", "", `${label("by", "by")} ${d.author}`));
           if (d.kind === "mr" && d.source) meta.append(el("span", "branch", `${d.source} → ${d.target}`));
           for (const lb of d.labels || []) meta.append(el("span", "pill", lb));
@@ -252,17 +260,22 @@
             actions.append(btn(label("reviewChanges", "Review Changes"), "primary", () => post({ op: "review-changes", iid: d.iid })));
             actions.append(btn(label("checkout", "Check Out"), "", () => post({ op: "checkout", iid: d.iid })));
             actions.append(btn(label("worktree", "Open in Worktree"), "", () => post({ op: "checkout-worktree", iid: d.iid })));
+            if (d.has_conflicts) {
+              actions.append(btn(label("resolveConflicts", "Resolve Conflicts Locally"), "danger", () => post({ op: "resolve-conflicts", iid: d.iid, target: d.target })));
+            }
             if (d.state === "opened") {
               actions.append(btn(label("approve", "Approve"), "", () => post({ op: "approve", iid: d.iid })));
               actions.append(btn(label("unapprove", "Unapprove"), "", () => post({ op: "unapprove", iid: d.iid })));
               actions.append(btn(label("merge", "Merge…"), "primary", () => post({ op: "merge", iid: d.iid })));
               actions.append(btn(label("rebase", "Rebase"), "", () => post({ op: "rebase", iid: d.iid })));
+              actions.append(btn(label("editMetadata", "Edit Metadata…"), "", () => post({ op: "edit-metadata", kind: "mr", iid: d.iid })));
               actions.append(btn(d.draft ? label("markReady", "Mark Ready") : label("markDraft", "Mark Draft"), "", () => post({ op: "toggle-draft", iid: d.iid, draft: !d.draft })));
               actions.append(btn(label("close", "Close"), "danger", () => post({ op: "set-state", kind: "mr", iid: d.iid, event: "close" })));
             } else if (d.state === "closed") {
               actions.append(btn(label("reopen", "Reopen"), "", () => post({ op: "set-state", kind: "mr", iid: d.iid, event: "reopen" })));
             }
           } else {
+            actions.append(btn(label("editMetadata", "Edit Metadata…"), "", () => post({ op: "edit-metadata", kind: "issue", iid: d.iid })));
             if (d.state === "opened") {
               actions.append(btn(label("close", "Close Issue"), "danger", () => post({ op: "set-state", kind: "issue", iid: d.iid, event: "close" })));
             } else {

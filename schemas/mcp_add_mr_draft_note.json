@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "properties": {
+    "iid": {
+      "type": "integer",
+      "description": "Merge request IID. If omitted, uses the current branch's open MR."
+    },
+    "note": {
+      "type": "string",
+      "description": "Draft review comment body (Markdown supported, including suggestion blocks)."
+    },
+    "path": {
+      "type": "string",
+      "description": "Optional repository-relative file path for a line-level draft comment."
+    },
+    "line": {
+      "type": "integer",
+      "description": "Optional 1-based new-side line number for a line-level draft comment."
+    }
+  },
+  "required": ["note"],
+  "additionalProperties": false
+}

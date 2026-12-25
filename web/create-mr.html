@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>New Merge Request</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: var(--openidea-bg, #ffffff);
+        --bg-panel: var(--openidea-bg-panel, #f6f8fa);
+        --bg-input: var(--openidea-bg-input, #ffffff);
+        --bg-hover: var(--openidea-bg-hover, #eaeef2);
+        --fg: var(--openidea-fg, #1f2328);
+        --fg-strong: var(--openidea-fg-strong, #111418);
+        --fg-muted: var(--openidea-fg-muted, #656d76);
+        --border: var(--openidea-border, #d0d7de);
+        --accent: var(--openidea-accent, #2f6feb);
+        --danger: var(--openidea-danger, #cf222e);
+        --font: var(--openidea-font-ui, system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif);
+        --mono: var(--openidea-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+        --size: var(--openidea-font-size, 13px);
+      }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; margin: 0; }
+      body {
+        background: var(--bg);
+        color: var(--fg);
+        font: var(--size) / 1.5 var(--font);
+        padding: 18px 22px 40px;
+        overflow: auto;
+      }
+      .wrap { max-width: 780px; margin: 0 auto; }
+      h1 { margin: 0 0 4px; font-size: 18px; color: var(--fg-strong); }
+      .sub { color: var(--fg-muted); font-size: 12px; margin-bottom: 16px; font-family: var(--mono); }
+      .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+      .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
+      label { font-size: 12px; font-weight: 600; color: var(--fg-muted); }
+      input[type="text"], select, textarea {
+        width: 100%; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px;
+        background: var(--bg-input); color: var(--fg); font: inherit;
+      }
+      textarea { resize: vertical; font-family: var(--mono); font-size: 12px; }
+      .chips {
+        display: flex; flex-wrap: wrap; gap: 6px; padding: 8px;
+        background: var(--bg-panel); border: 1px solid var(--border); border-radius: 6px;
+        max-height: 110px; overflow: auto;
+      }
+      .chip {
+        display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px;
+        border: 1px solid var(--border); border-radius: 999px; font-size: 12px; cursor: pointer;
+        background: var(--bg); user-select: none;
+      }
+      .chip.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+      .checks { display: flex; flex-wrap: wrap; gap: 14px; margin: 12px 0 18px; }
+      .checks label { display: inline-flex; align-items: center; gap: 6px; color: var(--fg); font-weight: 400; cursor: pointer; }
+      .actions { display: flex; gap: 8px; align-items: center; }
+      button {
+        padding: 6px 14px; border: 1px solid var(--border); border-radius: 6px;
+        background: var(--bg-panel); color: var(--fg); font: inherit; cursor: pointer;
+      }
+      button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+      button:disabled { opacity: 0.5; cursor: default; }
+      .error { color: var(--danger); padding: 8px 10px; border: 1px solid var(--danger); border-radius: 6px; margin-bottom: 12px; }
+      .loading { color: var(--fg-muted); padding: 24px 0; text-align: center; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap" id="app"><div class="loading">Loading…</div></div>
+    <script>
+      (() => {
+        "use strict";
+        const app = document.getElementById("app");
+        const state = {
+          loading: true,
+          submitting: false,
+          error: null,
+          project: "",
+          source: "",
+          target: "",
+          branches: [],
+          templates: [],
+          members: [],
+          labels: [],
+          title: "",
+          description: "",
+          draft: false,
+          removeSourceBranch: true,
+          squash: false,
+          pushFirst: false,
+          needsPush: false,
+          selectedReviewers: new Set(),
+          selectedAssignees: new Set(),
+          selectedLabels: new Set(),
+          i18n: {},
+        };
+
+        const t = (k, fb) => (state.i18n && state.i18n[k]) || fb;
+        const post = (msg) => {
+          try { window.openidea.postMessage(JSON.stringify(msg)); }
+          catch { app.replaceChildren(el("div", "error", "Open inside OpenIDEA.")); }
+        };
+        const el = (tag, cls, text) => {
+          const n = document.createElement(tag);
+          if (cls) n.className = cls;
+          if (text !== undefined) n.textContent = text;
+          return n;
+        };
+
+        const chipGroup = (items, selectedSet, keyFn, labelFn) => {
+          const box = el("div", "chips");
+          if (!items.length) {
+            box.append(el("span", "sub", t("noneAvailable", "None")));
+            return box;
+          }
+          for (const item of items) {
+            const key = keyFn(item);
+            const chip = el("span", selectedSet.has(key) ? "chip on" : "chip", labelFn(item));
+            chip.addEventListener("click", () => {
+              if (selectedSet.has(key)) selectedSet.delete(key);
+              else selectedSet.add(key);
+              render();
+            });
+            box.append(chip);
+          }
+          return box;
+        };
+
+        const render = () => {
+          if (state.loading) {
+            app.replaceChildren(el("div", "loading", t("loading", "Loading…")));
+            return;
+          }
+          const root = document.createDocumentFragment();
+          root.append(el("h1", "", t("heading", "New Merge Request")));
+          root.append(el("div", "sub", state.project));
+          if (state.error) root.append(el("div", "error", state.error));
+
+          const row = el("div", "row");
+          const srcField = el("div", "field");
+          srcField.append(el("label", "", t("source", "Source branch")));
+          const srcInput = document.createElement("input");
+          srcInput.type = "text";
+          srcInput.value = state.source;
+          srcInput.addEventListener("input", () => { state.source = srcInput.value; });
+          srcField.append(srcInput);
+          row.append(srcField);
+
+          const tgtField = el("div", "field");
+          tgtField.append(el("label", "", t("target", "Target branch")));
+          const tgtSel = document.createElement("select");
+          for (const b of state.branches) {
+            const opt = document.createElement("option");
+            opt.value = b;
+            opt.textContent = b;
+            opt.selected = b === state.target;
+            tgtSel.append(opt);
+          }
+          tgtSel.addEventListener("change", () => { state.target = tgtSel.value; });
+          tgtField.append(tgtSel);
+          row.append(tgtField);
+          root.append(row);
+
+          const titleField = el("div", "field");
+          titleField.append(el("label", "", t("title", "Title")));
+          const titleInput = document.createElement("input");
+          titleInput.type = "text";
+          titleInput.value = state.title;
+          titleInput.placeholder = t("titlePlaceholder", "Merge request title");
+          titleInput.addEventListener("input", () => { state.title = titleInput.value; });
+          titleField.append(titleInput);
+          root.append(titleField);
+
+          if (state.templates.length > 0) {
+            const tplField = el("div", "field");
+            tplField.append(el("label", "", t("template", "Template")));
+            const tplSel = document.createElement("select");
+            const noneOpt = document.createElement("option");
+            noneOpt.value = "";
+            noneOpt.textContent = t("noTemplate", "(Choose template…)");
+            tplSel.append(noneOpt);
+            for (const tpl of state.templates) {
+              const opt = document.createElement("option");
+              opt.value = tpl.name;
+              opt.textContent = tpl.name;
+              tplSel.append(opt);
+            }
+            tplSel.addEventListener("change", () => {
+              const found = state.templates.find((x) => x.name === tplSel.value);
+              if (found) {
+                state.description = found.content;
+                render();
+              }
+            });
+            tplField.append(tplSel);
+            root.append(tplField);
+          }
+
+          const descField = el("div", "field");
+          descField.append(el("label", "", t("description", "Description")));
+          const descArea = document.createElement("textarea");
+          descArea.rows = 7;
+          descArea.value = state.description;
+          descArea.addEventListener("input", () => { state.description = descArea.value; });
+          descField.append(descArea);
+          root.append(descField);
+
+          if (state.members.length > 0) {
+            const revField = el("div", "field");
+            revField.append(el("label", "", t("reviewers", "Reviewers")));
+            revField.append(chipGroup(state.members, state.selectedReviewers, (m) => m.id, (m) => `${m.name} (@${m.username})`));
+            root.append(revField);
+
+            const asgField = el("div", "field");
+            asgField.append(el("label", "", t("assignees", "Assignees")));
+            asgField.append(chipGroup(state.members, state.selectedAssignees, (m) => m.id, (m) => `${m.name} (@${m.username})`));
+            root.append(asgField);
+          }
+
+          if (state.labels.length > 0) {
+            const lblField = el("div", "field");
+            lblField.append(el("label", "", t("labels", "Labels")));
+            lblField.append(chipGroup(state.labels, state.selectedLabels, (l) => l.name, (l) => l.name));
+            root.append(lblField);
+          }
+
+          const checks = el("div", "checks");
+          const addCheck = (checked, text, onChange) => {
+            const lbl = document.createElement("label");
+            const cb = document.createElement("input");
+            cb.type = "checkbox";
+            cb.checked = checked;
+            cb.addEventListener("change", () => onChange(cb.checked));
+            lbl.append(cb, text);
+            checks.append(lbl);
+          };
+          addCheck(state.draft, t("draft", "Mark as Draft"), (v) => { state.draft = v; });
+          addCheck(state.removeSourceBranch, t("deleteBranch", "Delete source branch when merged"), (v) => { state.removeSourceBranch = v; });
+          addCheck(state.squash, t("squash", "Squash commits"), (v) => { state.squash = v; });
+          if (state.needsPush) {
+            addCheck(state.pushFirst, t("pushFirst", "Push local branch first"), (v) => { state.pushFirst = v; });
+          }
+          root.append(checks);
+
+          const actions = el("div", "actions");
+          const submitBtn = el("button", "primary", state.submitting ? t("creating", "Creating…") : t("submit", "Create Merge Request"));
+          submitBtn.type = "button";
+          submitBtn.disabled = state.submitting;
+          submitBtn.addEventListener("click", () => {
+            if (!state.title.trim()) {
+              state.error = t("titleRequired", "Please enter a merge request title.");
+              render();
+              return;
+            }
+            if (state.source.trim() === state.target.trim()) {
+              state.error = t("sameBranch", "Source and target branches must be different.");
+              render();
+              return;
+            }
+            state.submitting = true;
+            state.error = null;
+            render();
+            post({
+              op: "submit",
+              source: state.source.trim(),
+              target: state.target.trim(),
+              title: state.title.trim(),
+              description: state.description,
+              draft: state.draft,
+              removeSourceBranch: state.removeSourceBranch,
+              squash: state.squash,
+              pushFirst: state.pushFirst,
+              reviewerIds: Array.from(state.selectedReviewers),
+              assigneeIds: Array.from(state.selectedAssignees),
+              labels: Array.from(state.selectedLabels),
+            });
+          });
+          actions.append(submitBtn);
+          root.append(actions);
+
+          app.replaceChildren(root);
+        };
+
+        const onMessage = (raw) => {
+          let msg;
+          try { msg = JSON.parse(raw); } catch { return; }
+          if (!msg || typeof msg !== "object") return;
+          if (msg.op === "init") {
+            state.loading = false;
+            state.error = null;
+            state.project = msg.project || "";
+            state.source = msg.source || "";
+            state.target = msg.target || "";
+            state.branches = msg.branches || [];
+            state.templates = msg.templates || [];
+            state.members = msg.members || [];
+            state.labels = msg.labels || [];
+            state.title = msg.title || "";
+            state.needsPush = Boolean(msg.needsPush);
+            state.pushFirst = Boolean(msg.needsPush);
+            state.i18n = msg.i18n || {};
+            render();
+          } else if (msg.op === "error") {
+            state.loading = false;
+            state.submitting = false;
+            state.error = msg.message || "Error";
+            render();
+          }
+        };
+
+        if (window.openidea && typeof window.openidea.onMessage === "function") {
+          window.openidea.onMessage(onMessage);
+          render();
+          post({ op: "load" });
+        } else {
+          app.replaceChildren(el("div", "error", "Open inside OpenIDEA."));
+        }
+      })();
+    </script>
+  </body>
+</html>

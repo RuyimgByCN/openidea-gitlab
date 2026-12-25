@@ -47,8 +47,10 @@ const PIPE_VIEW: &str = "pipelines";
 const ISSUE_VIEW: &str = "issues";
 const TODO_VIEW: &str = "todos";
 const DETAIL_TAB: &str = "detail";
+const CREATE_MR_TAB: &str = "create-mr";
 const STATUS_ID: &str = "branch-mr";
 const POLL_TIMER_ID: &str = "gitlab-pipeline-poll";
+const JOB_TAIL_TIMER_ID: &str = "gitlab-job-tail";
 const POLL_TASK_ID: &str = "gitlab-pipeline-watch";
 const OUTPUT_CHANNEL: &str = "GitLab CI";
 
@@ -65,6 +67,7 @@ struct JobLogContext {
     project_id: u64,
     job_id: u64,
     web_url: String,
+    last_len: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -94,6 +97,7 @@ pub struct Gitlab {
     expanded_pipelines: HashSet<u64>,
     pipeline_jobs: HashMap<u64, Vec<api::Job>>,
     job_logs: HashMap<String, JobLogContext>,
+    tailed_job_key: Option<String>,
     /// Tracks `(server, project_id)` per open MR/Issue web tab key so external/pinned MRs work.
     detail_tabs: HashMap<String, (ResolvedServer, u64)>,
     watched_pipeline: Option<WatchedPipeline>,
@@ -122,6 +126,7 @@ impl Default for Gitlab {
             expanded_pipelines: HashSet::new(),
             pipeline_jobs: HashMap::new(),
             job_logs: HashMap::new(),
+            tailed_job_key: None,
             detail_tabs: HashMap::new(),
             watched_pipeline: None,
             poll_task: None,
@@ -249,6 +254,76 @@ impl McpProvider for Gitlab {
                 let (issues, _) =
                     api::search_issues(&work.server, meta.id, query, 1).map_err(Error::from)?;
                 serde_json::to_string_pretty(&issues).map_err(|e| Error::Failed(e.to_string()))
+            }
+            "add_mr_draft_note" => {
+                let note = args
+                    .get("note")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| Error::Invalid("note is required".into()))?;
+                let iid = match args.get("iid").and_then(Value::as_u64) {
+                    Some(iid) => iid,
+                    None => {
+                        let branch = work.branch.as_deref().ok_or_else(|| {
+                            Error::from("No iid provided and no active Git branch.")
+                        })?;
+                        let mrs = api::merge_requests(
+                            &work.server,
+                            meta.id,
+                            "opened",
+                            None,
+                            Some(branch),
+                        )
+                        .map_err(Error::from)?;
+                        mrs.first()
+                            .map(|m| m.iid)
+                            .ok_or_else(|| Error::NotFound(format!("No open MR for branch {branch}")))?
+                    }
+                };
+                let path = args
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .and_then(clean_relative);
+                let line = args.get("line").and_then(Value::as_u64).map(|n| n as u32);
+                let draft = if let (Some(p), Some(l)) = (path.as_deref(), line) {
+                    let mr =
+                        api::merge_request(&work.server, meta.id, iid).map_err(Error::from)?;
+                    let refs = mr.diff_refs.ok_or_else(|| {
+                        Error::Failed("MR has no diff_refs for positioned draft note".into())
+                    })?;
+                    api::create_draft_note(
+                        &work.server,
+                        meta.id,
+                        iid,
+                        note,
+                        Some(&refs),
+                        Some(p),
+                        Some(p),
+                        None,
+                        Some(l),
+                    )
+                    .map_err(Error::from)?
+                } else {
+                    api::create_draft_note(
+                        &work.server,
+                        meta.id,
+                        iid,
+                        note,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                    .map_err(Error::from)?
+                };
+                serde_json::to_string_pretty(&json!({
+                    "mr_iid": iid,
+                    "draft_note": draft,
+                    "status": "saved_as_pending_draft",
+                }))
+                .map_err(|e| Error::Failed(e.to_string()))
             }
             _ => Err(Error::NotFound(format!("mcp tool {tool}"))),
         }
@@ -396,6 +471,7 @@ impl Plugin for Gitlab {
             "create-mr-for-branch" => self.create_mr_for_branch(ctx),
             "open-branch-on-gitlab" => self.open_branch_on_gitlab(ctx),
             "create-merge-request" => self.create_merge_request(ctx, None),
+            "create-merge-request-form" => self.open_create_mr_form(ctx),
             "open-merge-request-detail" => {
                 let iid = self.resolve_mr_iid(ctx, arg)?;
                 self.open_mr_detail_tab(ctx, iid)?;
@@ -472,6 +548,9 @@ impl Plugin for Gitlab {
             "cancel-pipeline-or-job" => self.cancel_pipeline_or_job(ctx, arg),
             "play-job" => self.play_job(ctx, arg),
             "run-pipeline" => self.run_pipeline(ctx),
+            "run-pipeline-schedule" => self.run_pipeline_schedule(ctx),
+            "browse-packages" => self.browse_packages(ctx),
+            "browse-registry" => self.browse_registry(ctx),
             "watch-pipeline" => self.watch_pipeline(ctx, arg),
             "toggle-pipeline-branch-filter" => self.toggle_pipeline_branch_filter(),
             "open-issue-detail" => {
@@ -484,7 +563,8 @@ impl Plugin for Gitlab {
             "create-snippet" => self.create_snippet(ctx),
             "share-project" => self.share_project(ctx),
             "create-token" => self.create_token(),
-            "manage-accounts" => self.manage_accounts(),
+            "manage-accounts" => self.manage_accounts(ctx),
+            "import-credentials" => self.import_credentials(ctx),
             "open-settings" => {
                 let _ = host::open_settings(arg.or(Some("#server")));
                 Ok(None)
@@ -532,6 +612,9 @@ impl Plugin for Gitlab {
                 Event::Timer(id) if id == POLL_TIMER_ID => {
                     self.poll_watched_pipeline(ctx);
                 }
+                Event::Timer(id) if id == JOB_TAIL_TIMER_ID => {
+                    self.poll_tailed_job();
+                }
                 Event::Other { kind, data } if kind == "settings-changed" => {
                     self.repos = None;
                     self.meta_cache.clear();
@@ -571,7 +654,7 @@ impl Views for Gitlab {
     ) -> Result<View, Error> {
         match view {
             CLONE_VIEW => Ok(View::message("GitLab")),
-            DETAIL_TAB => Ok(View::message("GitLab")),
+            DETAIL_TAB | CREATE_MR_TAB => Ok(View::message("GitLab")),
             MR_VIEW => self.render_merge_requests(ctx),
             PIPE_VIEW => self.render_pipelines(ctx),
             ISSUE_VIEW => self.render_issues(ctx),
@@ -590,6 +673,12 @@ impl Views for Gitlab {
         if view == DETAIL_TAB {
             if let Some(msg) = event.tab_message() {
                 self.handle_detail_tab_message(&msg.key, &msg.text, ctx);
+            }
+            return Ok(());
+        }
+        if view == CREATE_MR_TAB {
+            if let Some(msg) = event.tab_message() {
+                self.handle_create_mr_tab_message(&msg.key, &msg.text, ctx);
             }
             return Ok(());
         }
@@ -667,7 +756,7 @@ impl Gitlab {
                 let _ = host::open_settings(Some("#server"));
             }
             (MR_VIEW, "create") => {
-                self.create_merge_request(ctx, None)?;
+                self.open_create_mr_form(ctx)?;
             }
             (MR_VIEW, "review") => {
                 let iid = self.resolve_mr_iid(ctx, None)?;
@@ -1254,6 +1343,7 @@ impl Gitlab {
         let discussions = api::mr_discussions(server, project_id, iid).unwrap_or_default();
         let commits = api::mr_commits(server, project_id, iid).unwrap_or_default();
         let draft_notes = api::list_draft_notes(server, project_id, iid).unwrap_or_default();
+        let approvals = api::mr_approvals(server, project_id, iid).ok();
         let unresolved_count = discussions
             .iter()
             .filter(|d| {
@@ -1339,6 +1429,7 @@ impl Gitlab {
                 "assignees": mr.assignees,
                 "reviewers": mr.reviewers,
                 "web_url": mr.web_url,
+                "approvals": approvals,
                 "commits": commits,
                 "pending_count": draft_notes.len(),
                 "discussions": threads,
@@ -1540,6 +1631,20 @@ impl Gitlab {
                 self.rebase_mr(ctx, iid)?;
                 self.push_mr_detail(key, &server, project_id, iid)
             }
+            ("edit-metadata", Some(("mr", iid))) => {
+                self.edit_mr_metadata(&server, project_id, iid)?;
+                host::refresh_view(MR_VIEW);
+                self.push_mr_detail(key, &server, project_id, iid)
+            }
+            ("edit-metadata", Some(("issue", iid))) => {
+                self.edit_issue_metadata(&server, project_id, iid)?;
+                host::refresh_view(ISSUE_VIEW);
+                self.push_issue_detail(key, &server, project_id, iid)
+            }
+            ("resolve-conflicts", Some(("mr", iid))) => {
+                let target = req.get("target").and_then(Value::as_str).unwrap_or("main");
+                self.resolve_mr_conflicts_locally(ctx, iid, target)
+            }
             ("toggle-draft", Some(("mr", iid))) => {
                 let want_draft = req.get("draft").and_then(Value::as_bool).unwrap_or(false);
                 let mr = api::merge_request(&server, project_id, iid).map_err(Error::from)?;
@@ -1733,14 +1838,21 @@ impl Gitlab {
     fn open_job_log(&mut self, ctx: &Invocation, job_id: u64) -> Result<(), Error> {
         let work = work(ctx)?;
         let meta = self.get_meta(&work)?;
-        let trace = api::job_trace(&work.server, meta.id, job_id).map_err(Error::from)?;
-        let (job_name, web_url) = self
+        let raw_trace = api::job_trace(&work.server, meta.id, job_id).map_err(Error::from)?;
+        let trace = api::strip_ansi(&raw_trace);
+        let (job_name, web_url, is_running) = self
             .pipeline_jobs
             .values()
             .flatten()
             .find(|j| j.id == job_id)
-            .map(|j| (j.name.clone(), j.web_url.clone()))
-            .unwrap_or_else(|| (format!("job-{job_id}"), String::new()));
+            .map(|j| {
+                (
+                    j.name.clone(),
+                    j.web_url.clone(),
+                    matches!(j.status.as_str(), "running" | "pending" | "created"),
+                )
+            })
+            .unwrap_or_else(|| (format!("job-{job_id}"), String::new(), false));
         let key = format!("gitlab-job:{}:{job_id}", meta.id);
         let title = format!("CI: {job_name} (#{job_id})");
         let _ = host::output_clear(OUTPUT_CHANNEL);
@@ -1752,8 +1864,13 @@ impl Gitlab {
                 project_id: meta.id,
                 job_id,
                 web_url,
+                last_len: trace.len(),
             },
         );
+        if is_running {
+            self.tailed_job_key = Some(key.clone());
+            let _ = host::schedule(JOB_TAIL_TIMER_ID, 5_000);
+        }
         host::open_content_tab(&ContentTab {
             key,
             title,
@@ -1801,11 +1918,17 @@ impl Gitlab {
         };
         let reply = match req.action.as_str() {
             "refresh" => match api::job_trace(&info.server, info.project_id, info.job_id) {
-                Ok(trace) => ContentTabReply {
-                    content: Some(trace),
-                    status: Some(t("Refreshed.", "已刷新。").into()),
-                    ..Default::default()
-                },
+                Ok(raw_trace) => {
+                    let trace = api::strip_ansi(&raw_trace);
+                    if let Some(entry) = self.job_logs.get_mut(&req.key) {
+                        entry.last_len = trace.len();
+                    }
+                    ContentTabReply {
+                        content: Some(trace),
+                        status: Some(t("Refreshed.", "已刷新。").into()),
+                        ..Default::default()
+                    }
+                }
                 Err(err) => ContentTabReply {
                     error: Some(err),
                     ..Default::default()
@@ -1946,11 +2069,539 @@ impl Gitlab {
         .filter(|s| plain(s)) else {
             return Ok(None);
         };
-        let pipe = api::create_pipeline(&work.server, meta.id, git_ref.trim())
+        let raw_vars = host::input_multiline(
+            t(
+                "Pipeline variables (optional, KEY=VALUE per line)",
+                "流水线变量（可选，每行一个 KEY=VALUE）",
+            ),
+            None,
+        )?
+        .unwrap_or_default();
+        let vars = api::parse_pipeline_vars(&raw_vars);
+        let pipe = api::create_pipeline_with_vars(&work.server, meta.id, git_ref.trim(), &vars)
             .map_err(Error::from)?;
         host::refresh_view(PIPE_VIEW);
         self.start_watching_pipeline(work.server, meta.id, pipe);
         Ok(None)
+    }
+
+    fn poll_tailed_job(&mut self) {
+        let Some(key) = self.tailed_job_key.clone() else {
+            return;
+        };
+        let Some(info) = self.job_logs.get(&key).cloned() else {
+            self.tailed_job_key = None;
+            return;
+        };
+        if let Ok(raw) = api::job_trace(&info.server, info.project_id, info.job_id) {
+            let clean = api::strip_ansi(&raw);
+            if let Some(delta) = clean.get(info.last_len..)
+                && !delta.is_empty()
+            {
+                let _ = host::output_append(OUTPUT_CHANNEL, delta);
+                if let Some(entry) = self.job_logs.get_mut(&key) {
+                    entry.last_len = clean.len();
+                }
+                let _ = host::schedule(JOB_TAIL_TIMER_ID, 5_000);
+                return;
+            }
+        }
+        self.tailed_job_key = None;
+        host::cancel_schedule(JOB_TAIL_TIMER_ID);
+    }
+
+    fn run_pipeline_schedule(&mut self, ctx: &Invocation) -> Result<Option<String>, Error> {
+        let work = work(ctx)?;
+        let meta = self.get_meta(&work)?;
+        let schedules = api::pipeline_schedules(&work.server, meta.id).map_err(Error::from)?;
+        if schedules.is_empty() {
+            return Ok(Some(
+                t("No pipeline schedules found.", "没有配置定时流水线。").into(),
+            ));
+        }
+        let items: Vec<_> = schedules
+            .iter()
+            .map(|s| {
+                PickItem::new(&s.id.to_string(), &s.description)
+                    .description(&format!("{} · {} ({})", s.git_ref, s.cron, if s.active { "active" } else { "inactive" }))
+            })
+            .collect();
+        let Some(chosen) = host::pick(t("Run Pipeline Schedule", "触发定时流水线"), &items)? else {
+            return Ok(None);
+        };
+        let Ok(sid) = chosen.parse::<u64>() else {
+            return Ok(None);
+        };
+        api::play_pipeline_schedule(&work.server, meta.id, sid).map_err(Error::from)?;
+        host::notify(
+            NotificationLevel::Info,
+            "GitLab CI",
+            &format!("{} #{sid}", t("Triggered pipeline schedule", "已触发定时流水线")),
+        );
+        host::refresh_view(PIPE_VIEW);
+        Ok(None)
+    }
+
+    fn browse_packages(&mut self, ctx: &Invocation) -> Result<Option<String>, Error> {
+        let work = work(ctx)?;
+        let meta = self.get_meta(&work)?;
+        let pkgs = api::packages(&work.server, meta.id).map_err(Error::from)?;
+        if pkgs.is_empty() {
+            return Ok(Some(t("No packages found.", "未找到软件包记录。").into()));
+        }
+        let items: Vec<_> = pkgs
+            .iter()
+            .map(|p| {
+                PickItem::new(&p.id.to_string(), &format!("{} @ {}", p.name, p.version))
+                    .description(&p.package_type)
+            })
+            .collect();
+        let Some(chosen) = host::pick(t("GitLab Package Registry", "GitLab 软件包仓库"), &items)?
+        else {
+            return Ok(None);
+        };
+        if let Some(pkg) = pkgs.into_iter().find(|p| p.id.to_string() == chosen) {
+            let coord = format!("{}:{}", pkg.name, pkg.version);
+            let _ = host::copy_to_clipboard(&coord);
+            return Ok(Some(format!(
+                "{} {coord}",
+                t("Copied package coordinate:", "已复制包版本：")
+            )));
+        }
+        Ok(None)
+    }
+
+    fn browse_registry(&mut self, ctx: &Invocation) -> Result<Option<String>, Error> {
+        let work = work(ctx)?;
+        let meta = self.get_meta(&work)?;
+        let repos = api::registry_repositories(&work.server, meta.id).map_err(Error::from)?;
+        if repos.is_empty() {
+            return Ok(Some(
+                t("No container repositories found.", "未找到容器镜像仓库。").into(),
+            ));
+        }
+        let items: Vec<_> = repos
+            .iter()
+            .map(|r| PickItem::new(&r.id.to_string(), &r.path).description(&r.location))
+            .collect();
+        let Some(chosen) =
+            host::pick(t("GitLab Container Registry", "GitLab 容器镜像仓库"), &items)?
+        else {
+            return Ok(None);
+        };
+        if let Some(repo) = repos.into_iter().find(|r| r.id.to_string() == chosen) {
+            let loc = if repo.location.is_empty() {
+                repo.path
+            } else {
+                repo.location
+            };
+            let _ = host::copy_to_clipboard(&loc);
+            return Ok(Some(format!(
+                "{} {loc}",
+                t("Copied image location:", "已复制镜像地址：")
+            )));
+        }
+        Ok(None)
+    }
+
+    // ─── One-Page New MR Web Tab + Metadata Edit + Conflict Helper ───────────
+
+    fn open_create_mr_form(&mut self, ctx: &Invocation) -> Result<Option<String>, Error> {
+        let work = work(ctx)?;
+        let meta = self.get_meta(&work)?;
+        let key = format!("create-mr:{}", meta.id);
+        let tab = WebTab {
+            tab_id: CREATE_MR_TAB.into(),
+            key: key.clone(),
+            title: t("New Merge Request", "新建合并请求").into(),
+            icon: Some("add".into()),
+            icon_data: None,
+            params: Some(json!({ "projectId": meta.id }).to_string()),
+            badge: None,
+            badge_tooltip: None,
+            focus: true,
+            placement: TabPlacement::Active,
+        };
+        host::open_web_tab(&tab)?;
+        self.push_create_mr_init(&key, &work, &meta, ctx);
+        Ok(None)
+    }
+
+    fn push_create_mr_init(
+        &self,
+        key: &str,
+        work: &Work,
+        meta: &api::ProjectMeta,
+        ctx: &Invocation,
+    ) {
+        let mut branches = api::branches(&work.server, meta.id).unwrap_or_default();
+        if !meta.default_branch.is_empty() && !branches.contains(&meta.default_branch) {
+            branches.insert(0, meta.default_branch.clone());
+        }
+        let (members, _) = api::search_members(&work.server, meta.id, "", 1).unwrap_or_default();
+        let (labels, _) = api::search_labels(&work.server, meta.id, "", 1).unwrap_or_default();
+        let mut templates = Vec::new();
+        let mut suggested_title = String::new();
+        let mut needs_push = false;
+        if let Some(project) = ctx.project() {
+            if let Ok(paths) = project.find_files(".gitlab/merge_request_templates/*.md", 30) {
+                for p in paths {
+                    if let Ok(content) = project.read_file(&p) {
+                        let name = p.rsplit(['/', '\\']).next().unwrap_or(&p).to_owned();
+                        templates.push(json!({ "name": name, "content": content }));
+                    }
+                }
+            }
+            if let Ok(mut logs) = project.vcs_log(None, 1)
+                && let Some(c) = logs.pop()
+            {
+                suggested_title = c.subject;
+            }
+            if let Ok(Some(status)) = project.vcs_status() {
+                needs_push = status.upstream.is_none() || status.ahead > 0;
+            }
+        }
+        let payload = json!({
+            "op": "init",
+            "project": work.server.remote.project,
+            "source": work.branch.as_deref().unwrap_or(""),
+            "target": meta.default_branch,
+            "branches": branches,
+            "templates": templates,
+            "members": members,
+            "labels": labels,
+            "title": suggested_title,
+            "needsPush": needs_push,
+            "i18n": {
+                "heading": t("New Merge Request", "新建合并请求"),
+                "source": t("Source branch", "源分支"),
+                "target": t("Target branch", "目标分支"),
+                "title": t("Title", "标题"),
+                "titlePlaceholder": t("Merge request title", "合并请求标题"),
+                "template": t("Template", "模板"),
+                "noTemplate": t("(Choose template…)", "（选择模板…）"),
+                "description": t("Description", "描述"),
+                "reviewers": t("Reviewers", "审查人"),
+                "assignees": t("Assignees", "指派人"),
+                "labels": t("Labels", "标签"),
+                "draft": t("Mark as Draft", "标记为草稿 (Draft)"),
+                "deleteBranch": t("Delete source branch when merged", "合并后删除源分支"),
+                "squash": t("Squash commits", "合并时压缩提交 (Squash)"),
+                "pushFirst": t("Push local branch first", "先推送本地分支到远端"),
+                "submit": t("Create Merge Request", "创建合并请求"),
+                "creating": t("Creating…", "正在创建…"),
+            }
+        });
+        let _ = host::post_tab_message(CREATE_MR_TAB, key, &payload.to_string());
+    }
+
+    fn handle_create_mr_tab_message(&mut self, key: &str, text: &str, ctx: &Invocation) {
+        let req: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+        let op = req.get("op").and_then(Value::as_str).unwrap_or("");
+        let Ok(work) = work(ctx) else {
+            let _ = host::post_tab_message(
+                CREATE_MR_TAB,
+                key,
+                &json!({ "op": "error", "message": "No GitLab repository found." }).to_string(),
+            );
+            return;
+        };
+        let Ok(meta) = self.get_meta(&work) else {
+            return;
+        };
+        match op {
+            "load" => self.push_create_mr_init(key, &work, &meta, ctx),
+            "submit" => {
+                let source = req.get("source").and_then(Value::as_str).unwrap_or("").trim();
+                let target = req.get("target").and_then(Value::as_str).unwrap_or("").trim();
+                let title = req.get("title").and_then(Value::as_str).unwrap_or("").trim();
+                let description = req.get("description").and_then(Value::as_str).unwrap_or("");
+                let draft = req.get("draft").and_then(Value::as_bool).unwrap_or(false);
+                let remove_source_branch = req
+                    .get("removeSourceBranch")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let squash = req.get("squash").and_then(Value::as_bool).unwrap_or(false);
+                let push_first = req
+                    .get("pushFirst")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let reviewer_ids: Vec<u64> = req
+                    .get("reviewerIds")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(Value::as_u64).collect())
+                    .unwrap_or_default();
+                let assignee_ids: Vec<u64> = req
+                    .get("assigneeIds")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(Value::as_u64).collect())
+                    .unwrap_or_default();
+                let labels: Vec<String> = req
+                    .get("labels")
+                    .and_then(Value::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+
+                if !plain(source) || !plain(target) || !plain(title) {
+                    let _ = host::post_tab_message(
+                        CREATE_MR_TAB,
+                        key,
+                        &json!({ "op": "error", "message": "Source branch, target branch, and title are required." }).to_string(),
+                    );
+                    return;
+                }
+                if source == target {
+                    let _ = host::post_tab_message(
+                        CREATE_MR_TAB,
+                        key,
+                        &json!({ "op": "error", "message": "Source and target branches must be different." }).to_string(),
+                    );
+                    return;
+                }
+                if push_first {
+                    if !git::safe_ref(source) {
+                        let _ = host::post_tab_message(
+                            CREATE_MR_TAB,
+                            key,
+                            &json!({ "op": "error", "message": "Source branch name is not a valid git ref." }).to_string(),
+                        );
+                        return;
+                    }
+                    if let Err(err) = git(
+                        ctx,
+                        &[
+                            "push".into(),
+                            "-u".into(),
+                            work.remote.clone(),
+                            format!("HEAD:refs/heads/{source}"),
+                        ],
+                    ) {
+                        let _ = host::post_tab_message(
+                            CREATE_MR_TAB,
+                            key,
+                            &json!({ "op": "error", "message": err.to_string() }).to_string(),
+                        );
+                        return;
+                    }
+                }
+                match api::create_merge_request(
+                    &work.server,
+                    meta.id,
+                    &api::CreateMrOptions {
+                        source,
+                        target,
+                        title,
+                        description,
+                        draft,
+                        remove_source_branch,
+                        squash,
+                        assignee_ids,
+                        reviewer_ids,
+                        labels,
+                    },
+                ) {
+                    Ok(mr) => {
+                        let _ = host::close_web_tab(CREATE_MR_TAB, key);
+                        host::notify(
+                            NotificationLevel::Info,
+                            "GitLab",
+                            &format!("{} !{}", t("Created", "已创建"), mr.iid),
+                        );
+                        host::refresh_view(MR_VIEW);
+                        self.refresh_status(ctx);
+                        let _ = self.open_mr_detail_tab(ctx, mr.iid);
+                    }
+                    Err(err) => {
+                        let _ = host::post_tab_message(
+                            CREATE_MR_TAB,
+                            key,
+                            &json!({ "op": "error", "message": err }).to_string(),
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn edit_mr_metadata(
+        &self,
+        server: &ResolvedServer,
+        project_id: u64,
+        iid: u64,
+    ) -> Result<(), Error> {
+        let Some(fields) = host::pick_many(
+            t("Edit MR metadata", "编辑合并请求元数据"),
+            &[
+                PickItem::new("reviewers", t("Reviewers", "审查人")),
+                PickItem::new("assignees", t("Assignees", "指派人")),
+                PickItem::new("labels", t("Labels", "标签")),
+                PickItem::new("milestone", t("Milestone", "里程碑")),
+            ],
+        )? else {
+            return Ok(());
+        };
+        if fields.is_empty() {
+            return Ok(());
+        }
+        let reviewers = if fields.iter().any(|f| f == "reviewers") {
+            Some(pick_users_search(
+                server,
+                project_id,
+                t("Select reviewers", "选择审查人"),
+            )?)
+        } else {
+            None
+        };
+        let assignees = if fields.iter().any(|f| f == "assignees") {
+            Some(pick_users_search(
+                server,
+                project_id,
+                t("Select assignees", "选择指派人"),
+            )?)
+        } else {
+            None
+        };
+        let labels = if fields.iter().any(|f| f == "labels") {
+            Some(pick_labels_search(server, project_id)?)
+        } else {
+            None
+        };
+        let milestone_id = if fields.iter().any(|f| f == "milestone") {
+            let ms = api::milestones(server, project_id).unwrap_or_default();
+            let items: Vec<_> = ms
+                .iter()
+                .map(|m| PickItem::new(&m.id.to_string(), &m.title))
+                .collect();
+            host::pick(t("Milestone", "里程碑"), &items)?.and_then(|s| s.parse().ok())
+        } else {
+            None
+        };
+        api::update_mr_metadata(
+            server,
+            project_id,
+            iid,
+            assignees.as_deref(),
+            reviewers.as_deref(),
+            labels.as_deref(),
+            milestone_id,
+        )
+        .map_err(Error::from)?;
+        Ok(())
+    }
+
+    fn edit_issue_metadata(
+        &self,
+        server: &ResolvedServer,
+        project_id: u64,
+        iid: u64,
+    ) -> Result<(), Error> {
+        let Some(fields) = host::pick_many(
+            t("Edit Issue metadata", "编辑议题元数据"),
+            &[
+                PickItem::new("assignees", t("Assignees", "指派人")),
+                PickItem::new("labels", t("Labels", "标签")),
+                PickItem::new("milestone", t("Milestone", "里程碑")),
+            ],
+        )? else {
+            return Ok(());
+        };
+        if fields.is_empty() {
+            return Ok(());
+        }
+        let assignees = if fields.iter().any(|f| f == "assignees") {
+            Some(pick_users_search(
+                server,
+                project_id,
+                t("Select assignees", "选择指派人"),
+            )?)
+        } else {
+            None
+        };
+        let labels = if fields.iter().any(|f| f == "labels") {
+            Some(pick_labels_search(server, project_id)?)
+        } else {
+            None
+        };
+        let milestone_id = if fields.iter().any(|f| f == "milestone") {
+            let ms = api::milestones(server, project_id).unwrap_or_default();
+            let items: Vec<_> = ms
+                .iter()
+                .map(|m| PickItem::new(&m.id.to_string(), &m.title))
+                .collect();
+            host::pick(t("Milestone", "里程碑"), &items)?.and_then(|s| s.parse().ok())
+        } else {
+            None
+        };
+        api::update_issue_metadata(
+            server,
+            project_id,
+            iid,
+            assignees.as_deref(),
+            labels.as_deref(),
+            milestone_id,
+        )
+        .map_err(Error::from)?;
+        Ok(())
+    }
+
+    fn resolve_mr_conflicts_locally(
+        &mut self,
+        ctx: &Invocation,
+        iid: u64,
+        target_branch: &str,
+    ) -> Result<(), Error> {
+        if !git::safe_ref(target_branch) {
+            return Err(Error::from("Unsafe target branch name."));
+        }
+        if !host::confirm(
+            t(
+                "Check out MR branch and merge target branch locally to resolve conflicts?",
+                "检出 MR 分支并在本地合并目标分支以解决冲突？",
+            ),
+            &format!("mr-{iid} ← {target_branch}"),
+        )? {
+            return Ok(());
+        }
+        let work = work(ctx)?;
+        self.checkout(ctx, iid)?;
+        git(
+            ctx,
+            &[
+                "fetch".into(),
+                work.remote.clone(),
+                target_branch.to_owned(),
+            ],
+        )?;
+        let project = ctx
+            .project()
+            .ok_or_else(|| Error::from(t("Open a project first.", "请先打开一个项目。")))?;
+        let merge_ref = format!("{}/{target_branch}", work.remote);
+        let out = project
+            .run_process("git", &["merge".into(), merge_ref], None)
+            .map_err(explain_and_guide)?;
+        if out.status == Some(0) {
+            host::notify(
+                NotificationLevel::Info,
+                "GitLab",
+                t("Merged cleanly without conflicts.", "已干净合并，无冲突。"),
+            );
+        } else {
+            host::notify(
+                NotificationLevel::Warning,
+                "GitLab",
+                t(
+                    "Merge paused with conflicts. Resolve them in the Commit / Conflicts panel, then commit and push.",
+                    "合并产生冲突，请在 Commit / 冲突面板中解决冲突后提交并推送。",
+                ),
+            );
+        }
+        Ok(())
     }
 
     fn watch_pipeline(
@@ -2214,12 +2865,21 @@ impl Gitlab {
 
     // ─── Multi-Instance Accounts (API 1.26 secretGroups) ─────────────────────
 
-    fn manage_accounts(&mut self) -> Result<Option<String>, Error> {
+    fn manage_accounts(&mut self, ctx: &Invocation) -> Result<Option<String>, Error> {
         let saved = accounts::load_accounts();
-        let mut items = vec![PickItem::new(
-            "add",
-            t("Add GitLab server / account…", "添加 GitLab 服务器 / 账号…"),
-        )];
+        let mut items = vec![
+            PickItem::new(
+                "import",
+                t(
+                    "Import from machine credentials (glab / Git Keychain)…",
+                    "从本机凭证导入（glab / Git 凭据助手 / .git-credentials）…",
+                ),
+            ),
+            PickItem::new(
+                "add",
+                t("Add GitLab server / account manually…", "手动添加 GitLab 服务器 / 账号…"),
+            ),
+        ];
         for acc in &saved {
             items.push(
                 PickItem::new(&format!("rm:{}", acc.id), &format!("Remove {} ({})", acc.label, acc.web))
@@ -2233,6 +2893,9 @@ impl Gitlab {
         let Some(choice) = host::pick(t("GitLab accounts", "GitLab 账号管理"), &items)? else {
             return Ok(None);
         };
+        if choice == "import" {
+            return self.import_credentials(ctx);
+        }
         if choice == "settings" {
             let _ = host::open_settings(Some("#server"));
             return Ok(None);
@@ -2278,6 +2941,173 @@ impl Gitlab {
                 host::refresh_view(MR_VIEW);
             }
         Ok(None)
+    }
+
+    fn import_credentials(&mut self, ctx: &Invocation) -> Result<Option<String>, Error> {
+        let Some(source) = host::pick(
+            t("Import GitLab credentials from", "选择本机凭证来源"),
+            &[
+                PickItem::new(
+                    "git-helper",
+                    t(
+                        "Git Credential Helper (macOS Keychain / Windows Credential Manager)",
+                        "Git 凭据助手（系统钥匙串 / Windows 凭据管理器）",
+                    ),
+                )
+                .description(t(
+                    "Uses git credential fill for repository remotes or a custom host",
+                    "对当前仓库远程或指定域名调用 git credential fill",
+                )),
+                PickItem::new("glab", "glab CLI (~/.config/glab-cli/config.yml)").description(t(
+                    "Imports all logged-in GitLab hosts from glab",
+                    "批量导入 glab 已登录的所有 GitLab 服务器",
+                )),
+                PickItem::new("git-credentials", "~/.git-credentials").description(t(
+                    "Select GitLab hosts from ~/.git-credentials",
+                    "从 ~/.git-credentials 选择要导入的 GitLab 服务器",
+                )),
+            ],
+        )? else {
+            return Ok(None);
+        };
+
+        let discovered = match source.as_str() {
+            "glab" => accounts::discover_from_glab().map_err(explain_and_guide)?,
+            "git-credentials" => {
+                accounts::discover_from_git_credentials().map_err(explain_and_guide)?
+            }
+            "git-helper" => self.discover_from_git_helper(ctx)?,
+            _ => return Ok(None),
+        };
+
+        if discovered.is_empty() {
+            return Ok(Some(
+                t(
+                    "No usable credentials found from that source.",
+                    "未在该来源找到可用的凭证。",
+                )
+                .into(),
+            ));
+        }
+
+        let items: Vec<_> = discovered
+            .iter()
+            .map(|d| PickItem::new(&d.host, &d.url).description(&d.source))
+            .collect();
+        let Some(selected) = host::pick_many(
+            t(
+                "Select GitLab servers to import (tokens stay in OS keychain)",
+                "选择要导入的 GitLab 服务器（令牌将安全存入系统钥匙串）",
+            ),
+            &items,
+        )? else {
+            return Ok(None);
+        };
+        if selected.is_empty() {
+            return Ok(None);
+        }
+
+        let mut imported = Vec::new();
+        for host_key in selected {
+            if let Some(entry) = discovered.iter().find(|d| d.host == host_key) {
+                let acc = accounts::add_account(&entry.url, Some(&entry.host), &entry.token)
+                    .map_err(Error::from)?;
+                imported.push(acc.web);
+            }
+        }
+        if !imported.is_empty() {
+            self.repos = None;
+            self.meta_cache.clear();
+            self.last_auto_review_branch = None;
+            host::notify(
+                NotificationLevel::Info,
+                "GitLab",
+                &format!(
+                    "{} ({}): {}",
+                    t("Imported GitLab accounts", "已导入 GitLab 账号"),
+                    imported.len(),
+                    imported.join(", ")
+                ),
+            );
+            host::refresh_view(MR_VIEW);
+            host::refresh_view(PIPE_VIEW);
+            host::refresh_view(ISSUE_VIEW);
+            host::refresh_view(TODO_VIEW);
+            self.refresh_status(ctx);
+        }
+        Ok(Some(imported.join(", ")))
+    }
+
+    fn discover_from_git_helper(
+        &self,
+        ctx: &Invocation,
+    ) -> Result<Vec<accounts::DiscoveredAccount>, Error> {
+        let mut candidates: Vec<(String, String)> = Vec::new();
+        if let Some(project) = ctx.project()
+            && let Ok(remotes) = project.vcs_remotes()
+        {
+            for (_, url) in remotes {
+                if let Some(parsed) = git::parse_remote(&url) {
+                    let scheme = if parsed.web.starts_with("http://") {
+                        "http"
+                    } else {
+                        "https"
+                    };
+                    if !candidates.iter().any(|(_, h)| git::same_host(h, &parsed.host)) {
+                        candidates.push((scheme.into(), parsed.host));
+                    }
+                }
+            }
+        }
+        if candidates.is_empty() {
+            let Some(raw) = host::input(
+                t(
+                    "GitLab server URL to look up in Git Credential Helper",
+                    "输入要在 Git 凭据助手中查询的 GitLab 地址",
+                ),
+                Some("https://gitlab.com"),
+            )?
+            .filter(|s| !s.trim().is_empty()) else {
+                return Ok(Vec::new());
+            };
+            let parsed = git::server_from_setting(Some(raw.trim())).map_err(Error::from)?;
+            let scheme = if parsed.web.starts_with("http://") {
+                "http"
+            } else {
+                "https"
+            };
+            candidates.push((scheme.into(), parsed.host));
+        }
+        let args = vec![
+            "-c".into(),
+            "credential.interactive=never".into(),
+            "credential".into(),
+            "fill".into(),
+        ];
+        let mut out = Vec::new();
+        for (scheme, host_name) in candidates {
+            if host_name.chars().any(char::is_control) {
+                continue;
+            }
+            let stdin = format!("protocol={scheme}\nhost={host_name}\n\n");
+            let output = match ctx.project() {
+                Some(project) => project
+                    .run_process("git", &args, Some(&stdin))
+                    .map_err(explain_and_guide)?,
+                None => host::run_process("git", &args, Some(&stdin)).map_err(explain_and_guide)?,
+            };
+            if output.status == Some(0)
+                && let Some(token) = accounts::parse_git_credential_fill(&output.stdout)
+            {
+                out.push(accounts::DiscoveredAccount {
+                    url: format!("{scheme}://{host_name}"),
+                    host: host_name,
+                    source: "git-credential".into(),
+                    token,
+                });
+            }
+        }
+        Ok(out)
     }
 
     // ─── Core Commands (Open/Copy, MR, Issue, Snippet, Share) ─────────────────
@@ -4198,6 +5028,23 @@ fn explain_and_guide(error: Error) -> Error {
             );
             Error::from(msg)
         }
+        Error::Denied(cap) if cap.starts_with("fs.read:") => {
+            let msg = if zh() {
+                format!("尚未允许读取 {cap}。请在「设置 › 插件 › GitLab」授予读取权限后再导入。")
+            } else {
+                format!("{cap} is not granted. Allow reading that path in Settings › Plugins › GitLab.")
+            };
+            let _ = host::notify_with_actions(
+                NotificationLevel::Warning,
+                "GitLab",
+                &msg,
+                &[NotificationAction::new(
+                    t("Open Permissions", "打开权限设置"),
+                    "open-permissions",
+                )],
+            );
+            Error::Failed(msg)
+        }
         Error::Denied(cap) if cap == "clipboard" => {
             let msg = t(
                 "Allow clipboard access in Settings › Plugins › GitLab.",
@@ -4388,6 +5235,8 @@ fn detail_labels() -> Value {
         "reviewChanges": t("Review Changes", "审查变更"),
         "checkout": t("Check Out", "检出"),
         "worktree": t("Open in Worktree", "在 Worktree 中打开"),
+        "resolveConflicts": t("Resolve Conflicts Locally", "在本地解决冲突"),
+        "editMetadata": t("Edit Metadata…", "编辑元数据…"),
         "approve": t("Approve", "批准"),
         "unapprove": t("Unapprove", "取消批准"),
         "merge": t("Merge…", "合并…"),
@@ -5168,5 +6017,45 @@ mod tests {
 
         let suggestion = api::extract_suggestion("Try this:\n```suggestion:-0+1\nlet x = 2;\n```\n").unwrap();
         assert_eq!(suggestion, (0, 1, "let x = 2;".to_owned()));
+
+        assert_eq!(
+            api::strip_ansi("\x1b[31merror\x1b[0m: boom\r\n"),
+            "error: boom\n"
+        );
+        assert_eq!(
+            api::parse_pipeline_vars("ENV=staging\n# comment\nDEBUG=true\n"),
+            vec![
+                ("ENV".to_owned(), "staging".to_owned()),
+                ("DEBUG".to_owned(), "true".to_owned())
+            ]
+        );
+    }
+
+    #[test]
+    fn mcp_add_mr_draft_note_saves_pending_draft() {
+        let host = host();
+        gitlab_remote(&host);
+        host.on_fetch(|request| {
+            if request.url.ends_with("/projects/acme%2Fapp") {
+                Ok(respond(
+                    200,
+                    r#"{"id":4,"path_with_namespace":"acme/app","default_branch":"main"}"#,
+                ))
+            } else if request.method == "POST" && request.url.ends_with("/merge_requests/7/draft_notes") {
+                Ok(respond(201, r#"{"id":301,"note":"Consider handling None"}"#))
+            } else {
+                Ok(respond(404, "{}"))
+            }
+        });
+        let mut plugin = Gitlab::default();
+        let res = plugin
+            .call(
+                "add_mr_draft_note",
+                r#"{"iid":7,"note":"Consider handling None"}"#,
+                &host.invocation(),
+            )
+            .unwrap();
+        assert!(res.contains("saved_as_pending_draft"));
+        assert!(res.contains("301"));
     }
 }
