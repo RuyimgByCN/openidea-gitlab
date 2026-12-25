@@ -13,8 +13,13 @@ pub struct RemoteProject {
 pub fn parse_remote(url: &str) -> Option<RemoteProject> {
     let url = url.trim().trim_end_matches('/');
     let url = url.strip_suffix(".git").unwrap_or(url);
-    if let Some(rest) = url.strip_prefix("git@") {
-        let (host, path) = rest.split_once(':')?;
+    if !url.contains("://")
+        && let Some((user, rest)) = url.split_once('@')
+        && !user.is_empty()
+        && !user.contains('/')
+        && !user.contains(char::is_whitespace)
+        && let Some((host, path)) = rest.split_once(':')
+    {
         return project(host, path, "https");
     }
     let (scheme, rest) = url.split_once("://")?;
@@ -42,7 +47,11 @@ pub fn parse_remote(url: &str) -> Option<RemoteProject> {
 
 pub fn is_ssh_remote(url: &str) -> bool {
     let trimmed = url.trim();
-    trimmed.starts_with("git@") || trimmed.to_ascii_lowercase().starts_with("ssh://")
+    trimmed.to_ascii_lowercase().starts_with("ssh://")
+        || (!trimmed.contains("://")
+            && trimmed
+                .split_once('@')
+                .is_some_and(|(u, r)| !u.is_empty() && !u.contains('/') && r.contains(':')))
 }
 
 fn project(host: &str, path: &str, scheme: &str) -> Option<RemoteProject> {

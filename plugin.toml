@@ -10,6 +10,7 @@ icon-dark = "icon_dark.svg"
 engines.openidea = "^1.26"
 wasm = "dist/plugin.wasm"
 activation = [
+  "on-startup-finished",
   "on-command:*",
   "on-view:merge-requests",
   "on-view:mr-changes",

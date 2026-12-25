@@ -555,11 +555,11 @@ pub fn detect_unconfigured_remote(
         let already_configured = if git::is_ssh_remote(url) {
             configured
                 .iter()
-                .any(|s| git::same_host(&s.remote.host, &parsed.host))
+                .any(|s| s.token_ready() && git::same_host(&s.remote.host, &parsed.host))
         } else {
             configured
                 .iter()
-                .any(|s| git::same_origin(&s.remote.web, &parsed.web))
+                .any(|s| s.token_ready() && git::same_origin(&s.remote.web, &parsed.web))
         };
         if already_configured {
             continue;

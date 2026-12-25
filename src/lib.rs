@@ -456,6 +456,13 @@ impl Plugin for Gitlab {
             let _ = host::subscribe(EventKind::FileOpened);
             let _ = host::subscribe(EventKind::FileSaved);
         }
+        if let Ok(projects) = host::projects() {
+            for project in projects {
+                if let Ok(remotes) = project.vcs_remotes() {
+                    self.maybe_prompt_detected_remote_for_remotes(&remotes);
+                }
+            }
+        }
         Ok(())
     }
 
@@ -612,6 +619,7 @@ impl Plugin for Gitlab {
                 }
                 Event::FileOpened(path) => {
                     self.decorate_open_file(path, ctx);
+                    self.maybe_prompt_detected_remote(ctx);
                 }
                 Event::FileSaved(path) => {
                     self.decorate_open_file(path, ctx);
@@ -3086,10 +3094,20 @@ impl Gitlab {
         let Some(project) = ctx.project() else {
             return;
         };
-        let Ok(remotes) = project.vcs_remotes() else {
+        let remotes = focus_path(ctx)
+            .as_deref()
+            .and_then(|path| project.vcs_repository_at(path).ok().flatten())
+            .map(|info| info.remotes)
+            .filter(|r| !r.is_empty())
+            .or_else(|| project.vcs_remotes().ok());
+        let Some(remotes) = remotes else {
             return;
         };
-        let Some((_, parsed)) = accounts::detect_unconfigured_remote(&remotes) else {
+        self.maybe_prompt_detected_remote_for_remotes(&remotes);
+    }
+
+    fn maybe_prompt_detected_remote_for_remotes(&mut self, remotes: &[(String, String)]) {
+        let Some((_, parsed)) = accounts::detect_unconfigured_remote(remotes) else {
             return;
         };
         if self.prompted_hosts.contains(&parsed.host)
