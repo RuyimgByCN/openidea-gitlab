@@ -1,0 +1,19 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "oauthClientId": {
+      "type": "string",
+      "title": "OAuth Application ID",
+      "description": "GitLab OAuth 2.0 Application ID (PKCE S256, redirect URI http://localhost:19471/callback) for browser sign-in.",
+      "default": ""
+    },
+    "extraServer": {
+      "type": "string",
+      "title": "Pre-approved HTTP/HTTPS server (optional)",
+      "description": "Optional second self-managed GitLab URL pre-approved for plain HTTP or HTTPS network access without prompting.",
+      "default": ""
+    }
+  }
+}

@@ -8,23 +8,44 @@
       :root {
         color-scheme: light dark;
         --bg: var(--openidea-bg, #ffffff);
-        --bg-panel: var(--openidea-bg-panel, #f6f8fa);
-        --bg-input: var(--openidea-bg-input, #ffffff);
-        --bg-hover: var(--openidea-bg-hover, #eaeef2);
-        --fg: var(--openidea-fg, #1f2328);
+        --bg-panel: var(--openidea-bg-panel, #f7f8fa);
+        --bg-card: var(--openidea-bg-input, #ffffff);
+        --bg-hover: var(--openidea-bg-hover, #ebecf0);
+        --fg: var(--openidea-fg, #27282c);
         --fg-strong: var(--openidea-fg-strong, #111418);
-        --fg-muted: var(--openidea-fg-muted, #656d76);
-        --border: var(--openidea-border, #d0d7de);
-        --accent: var(--openidea-accent, #2f6feb);
-        --danger: var(--openidea-danger, #cf222e);
-        --ok: #1a7f37;
-        --warn: #9a6700;
-        --font: var(--openidea-font-ui, system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif);
-        --mono: var(--openidea-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+        --fg-muted: var(--openidea-fg-muted, #6c707e);
+        --border: var(--openidea-border, #dfe1e5);
+        --accent: var(--openidea-accent, #3574f0);
+        --danger: var(--openidea-danger, #db3b4b);
+        --ok: #208a3c;
+        --ok-bg: rgba(32, 138, 60, 0.10);
+        --warn: #b26b00;
+        --warn-bg: rgba(178, 107, 0, 0.11);
+        --err-bg: rgba(219, 59, 75, 0.10);
+        --brand: #fc6d26;
+        --shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+        --radius: 10px;
+        --font: var(--openidea-font-ui, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif);
+        --mono: var(--openidea-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
         --size: var(--openidea-font-size, 13px);
       }
       @media (prefers-color-scheme: dark) {
-        :root { --ok: #3fb950; --warn: #d29922; }
+        :root {
+          --bg: var(--openidea-bg, #1e1f22);
+          --bg-panel: var(--openidea-bg-panel, #2b2d30);
+          --bg-card: var(--openidea-bg-input, #26282b);
+          --bg-hover: var(--openidea-bg-hover, #35373b);
+          --fg: var(--openidea-fg, #bcbec4);
+          --fg-strong: var(--openidea-fg-strong, #f0f1f4);
+          --fg-muted: var(--openidea-fg-muted, #868a91);
+          --border: var(--openidea-border, #393b40);
+          --ok: #57965c;
+          --ok-bg: rgba(87, 150, 92, 0.16);
+          --warn: #e0a84c;
+          --warn-bg: rgba(224, 168, 76, 0.16);
+          --err-bg: rgba(219, 59, 75, 0.16);
+          --shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+        }
       }
       * { box-sizing: border-box; }
       html, body { height: 100%; margin: 0; }
@@ -32,108 +53,230 @@
         background: var(--bg);
         color: var(--fg);
         font: var(--size) / 1.5 var(--font);
-        padding: 18px 22px 44px;
+        padding: 22px 26px 48px;
         overflow: auto;
       }
-      .wrap { max-width: 860px; margin: 0 auto; }
-      .header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
-      h1 { margin: 0 0 2px; font-size: 18px; color: var(--fg-strong); }
-      .sub { color: var(--fg-muted); font-size: 12px; }
-      .toolbar { display: flex; flex-wrap: wrap; gap: 8px; }
+      .shell { max-width: 1040px; margin: 0 auto; }
+
+      /* Header */
+      .topbar {
+        display: flex; justify-content: space-between; align-items: center;
+        gap: 16px; flex-wrap: wrap;
+        padding-bottom: 16px; margin-bottom: 18px;
+        border-bottom: 1px solid var(--border);
+      }
+      .brand { display: flex; align-items: center; gap: 12px; }
+      .brand-icon {
+        width: 34px; height: 34px; border-radius: 9px;
+        background: var(--bg-panel); border: 1px solid var(--border);
+        display: grid; place-items: center; flex-shrink: 0;
+      }
+      .title-row { display: flex; align-items: center; gap: 8px; }
+      h1 { margin: 0; font-size: 16px; font-weight: 600; color: var(--fg-strong); letter-spacing: -0.01em; }
+      .count-pill {
+        font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px;
+        background: var(--bg-panel); border: 1px solid var(--border); color: var(--fg-muted);
+      }
+      .sub { color: var(--fg-muted); font-size: 12px; margin-top: 1px; }
+      .toolbar { display: flex; flex-wrap: wrap; gap: 6px; }
+
+      /* Buttons */
       button {
-        padding: 5px 12px; border: 1px solid var(--border); border-radius: 6px;
-        background: var(--bg-panel); color: var(--fg); font: inherit; cursor: pointer;
+        display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+        padding: 6px 12px; border: 1px solid var(--border); border-radius: 7px;
+        background: var(--bg-card); color: var(--fg); font: inherit; font-weight: 500;
+        cursor: pointer; transition: background 0.12s, border-color 0.12s, color 0.12s;
       }
       button:hover { background: var(--bg-hover); }
-      button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
-      button.primary:hover { filter: brightness(1.06); }
-      button.danger { color: var(--danger); border-color: var(--danger); background: transparent; }
-      button.sm { padding: 3px 9px; font-size: 12px; }
-      .banner {
-        display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
-        padding: 10px 12px; margin-bottom: 14px; border-radius: 8px;
-        border: 1px solid var(--accent); background: var(--bg-panel);
+      button.primary {
+        background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600;
       }
-      .msg {
-        padding: 8px 12px; border-radius: 6px; margin-bottom: 12px; font-size: 12px;
+      button.primary:hover { filter: brightness(1.08); }
+      button.ghost { background: transparent; border-color: transparent; color: var(--fg-muted); }
+      button.ghost:hover { background: var(--bg-hover); color: var(--fg-strong); }
+      button.danger { background: transparent; border-color: transparent; color: var(--danger); }
+      button.danger:hover { background: var(--err-bg); }
+      button.sm { padding: 4px 9px; font-size: 12px; border-radius: 6px; }
+
+      /* Feedback & Detected banners */
+      .toast {
+        padding: 9px 13px; border-radius: 8px; margin-bottom: 14px; font-size: 12px;
         border: 1px solid var(--border); background: var(--bg-panel);
       }
-      .msg.err { border-color: var(--danger); color: var(--danger); }
-      .msg.ok { border-color: var(--ok); color: var(--ok); }
-      .section-title { font-size: 13px; font-weight: 600; color: var(--fg-strong); margin: 16px 0 8px; }
-      .list { display: flex; flex-direction: column; gap: 8px; }
-      .card {
+      .toast.ok { border-color: var(--ok); background: var(--ok-bg); color: var(--ok); }
+      .toast.err { border-color: var(--danger); background: var(--err-bg); color: var(--danger); }
+
+      .detected-banner {
         display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
-        padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-panel);
+        padding: 10px 14px; margin-bottom: 14px; border-radius: var(--radius);
+        border: 1px solid var(--accent); background: var(--bg-panel);
       }
-      .card-main { min-width: 240px; flex: 1; }
-      .card-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-weight: 600; color: var(--fg-strong); }
-      .url { font-family: var(--mono); font-size: 12px; color: var(--fg-muted); margin-top: 2px; }
-      .status-line { font-size: 12px; margin-top: 4px; }
-      .badge {
-        display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11px;
-        border: 1px solid var(--border); font-weight: 500;
+      .detected-text { font-size: 12px; }
+      .detected-text code {
+        font-family: var(--mono); font-size: 12px; color: var(--fg-strong);
+        background: var(--bg-card); padding: 1px 6px; border-radius: 4px; border: 1px solid var(--border);
       }
-      .badge.ok { color: var(--ok); border-color: var(--ok); }
-      .badge.warn { color: var(--warn); border-color: var(--warn); }
-      .badge.err { color: var(--danger); border-color: var(--danger); }
-      .card-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-      .form-box {
-        margin-top: 18px; padding: 14px 16px; border: 1px solid var(--border);
-        border-radius: 8px; background: var(--bg-panel);
+
+      /* Two-column JetBrains-style layout */
+      .layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1.45fr) minmax(290px, 1fr);
+        gap: 18px;
+        align-items: start;
       }
-      .grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 10px; margin-bottom: 10px; }
-      .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+      @media (max-width: 780px) {
+        .layout { grid-template-columns: 1fr; }
+      }
+
+      .section-head {
+        display: flex; justify-content: space-between; align-items: center;
+        margin: 0 0 10px;
+      }
+      .section-label {
+        font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em;
+        color: var(--fg-muted);
+      }
+
+      /* Server Cards */
+      .cards { display: flex; flex-direction: column; gap: 10px; }
+      .card {
+        padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius);
+        background: var(--bg-card); box-shadow: var(--shadow);
+        transition: border-color 0.14s;
+      }
+      .card:hover { border-color: var(--fg-muted); }
+      .card-top { display: flex; align-items: flex-start; gap: 12px; }
+      .avatar {
+        width: 34px; height: 34px; border-radius: 50%; flex-shrink: 0;
+        display: grid; place-items: center; font-weight: 700; font-size: 13px;
+        background: var(--bg-panel); border: 1px solid var(--border); color: var(--fg-strong);
+        position: relative;
+      }
+      .dot {
+        width: 9px; height: 9px; border-radius: 50%;
+        position: absolute; right: -1px; bottom: -1px;
+        border: 2px solid var(--bg-card);
+      }
+      .dot.ok { background: var(--ok); }
+      .dot.warn { background: var(--warn); }
+      .dot.err { background: var(--danger); }
+
+      .card-info { min-width: 0; flex: 1; }
+      .card-name-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+      .card-name { font-weight: 600; font-size: 14px; color: var(--fg-strong); }
+      .chip {
+        font-size: 11px; padding: 1px 7px; border-radius: 999px; font-weight: 500;
+        border: 1px solid var(--border); background: var(--bg-panel); color: var(--fg-muted);
+      }
+      .chip.ok { border-color: transparent; background: var(--ok-bg); color: var(--ok); }
+      .chip.warn { border-color: transparent; background: var(--warn-bg); color: var(--warn); }
+      .chip.err { border-color: transparent; background: var(--err-bg); color: var(--danger); }
+
+      .origin {
+        margin-top: 3px; font-family: var(--mono); font-size: 12px; color: var(--fg-muted);
+        word-break: break-all;
+      }
+      .live-status {
+        margin-top: 6px; font-size: 12px; padding: 4px 8px; border-radius: 6px;
+        display: inline-block;
+      }
+      .live-status.ok { background: var(--ok-bg); color: var(--ok); }
+      .live-status.err { background: var(--err-bg); color: var(--danger); }
+
+      .card-footer {
+        display: flex; justify-content: flex-end; gap: 4px; flex-wrap: wrap;
+        margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--border);
+      }
+
+      /* Sticky Editor Panel */
+      .panel {
+        padding: 16px 18px; border: 1px solid var(--border); border-radius: var(--radius);
+        background: var(--bg-panel); box-shadow: var(--shadow);
+        position: sticky; top: 16px;
+      }
+      .panel h2 { margin: 0 0 12px; font-size: 14px; font-weight: 600; color: var(--fg-strong); }
+      .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 11px; }
       label { font-size: 12px; font-weight: 600; color: var(--fg-muted); }
       input[type="text"], input[type="password"] {
-        width: 100%; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px;
-        background: var(--bg-input); color: var(--fg); font: inherit;
+        width: 100%; padding: 7px 10px; border: 1px solid var(--border); border-radius: 7px;
+        background: var(--bg-card); color: var(--fg-strong); font: inherit;
+        outline: none; transition: border-color 0.12s;
       }
-      .empty { color: var(--fg-muted); padding: 14px; text-align: center; border: 1px dashed var(--border); border-radius: 8px; }
+      input:focus { border-color: var(--accent); }
+      .hint { font-size: 11px; color: var(--fg-muted); line-height: 1.45; margin: 2px 0 12px; }
+      .form-actions { display: flex; flex-direction: column; gap: 7px; }
+      .form-actions button { width: 100%; }
+      .empty {
+        padding: 28px 16px; text-align: center; color: var(--fg-muted);
+        border: 1px dashed var(--border); border-radius: var(--radius);
+      }
     </style>
   </head>
   <body>
-    <div class="wrap">
-      <div class="header">
-        <div>
-          <h1 id="heading">GitLab Accounts &amp; Servers</h1>
-          <div class="sub" id="subtitle">All configured GitLab instances (OS Keychain + Settings)</div>
+    <div class="shell">
+      <div class="topbar">
+        <div class="brand">
+          <div class="brand-icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 16 16" fill="none">
+              <path d="M8 14.4L10.65 6.4H5.35L8 14.4Z" fill="#E24329"/>
+              <path d="M8 14.4L5.35 6.4H1.6L8 14.4Z" fill="#FC6D26"/>
+              <path d="M1.6 6.4L0.85 8.75C0.78 8.97 0.86 9.21 1.05 9.35L8 14.4L1.6 6.4Z" fill="#FCA326"/>
+              <path d="M1.6 6.4H5.35L3.75 1.55C3.67 1.3 3.31 1.3 3.23 1.55L1.6 6.4Z" fill="#E24329"/>
+              <path d="M8 14.4L10.65 6.4H14.4L8 14.4Z" fill="#FC6D26"/>
+              <path d="M14.4 6.4L15.15 8.75C15.22 8.97 15.14 9.21 14.95 9.35L8 14.4L14.4 6.4Z" fill="#FCA326"/>
+              <path d="M14.4 6.4H10.65L12.25 1.55C12.33 1.3 12.69 1.3 12.77 1.55L14.4 6.4Z" fill="#E24329"/>
+            </svg>
+          </div>
+          <div>
+            <div class="title-row">
+              <h1 id="heading">GitLab Accounts &amp; Servers</h1>
+              <span class="count-pill" id="count-pill">0</span>
+            </div>
+            <div class="sub" id="subtitle">Origin-bound credentials stored in OS Keychain</div>
+          </div>
         </div>
         <div class="toolbar">
-          <button id="btn-detect">Detect Project Server</button>
-          <button id="btn-import">Import Local Credentials</button>
-          <button id="btn-test-all">Test All</button>
-          <button id="btn-settings">Plugin Settings</button>
+          <button class="sm" id="btn-detect">Detect Project Server</button>
+          <button class="sm" id="btn-import">Import Local Credentials</button>
+          <button class="sm" id="btn-test-all">Test All</button>
+          <button class="sm ghost" id="btn-settings">Settings</button>
         </div>
       </div>
 
-      <div id="feedback" class="msg" style="display:none"></div>
+      <div id="feedback" class="toast" style="display:none"></div>
       <div id="detected-wrap"></div>
 
-      <div class="section-title" id="sec-servers">Configured Servers</div>
-      <div id="server-list" class="list">
-        <div class="empty">Loading…</div>
-      </div>
+      <div class="layout">
+        <div>
+          <div class="section-head">
+            <span class="section-label" id="sec-servers">Configured Servers</span>
+          </div>
+          <div id="server-list" class="cards">
+            <div class="empty">Loading…</div>
+          </div>
+        </div>
 
-      <div class="form-box">
-        <div class="section-title" style="margin-top:0" id="sec-add">Add or Update GitLab Server</div>
-        <div class="grid">
-          <div class="field" style="margin-bottom:0">
-            <label for="f-url" id="lbl-url">Server URL (scheme + host + optional port)</label>
+        <div class="panel">
+          <h2 id="sec-add">Add or Update Server</h2>
+          <div class="field">
+            <label for="f-url" id="lbl-url">Server URL</label>
             <input id="f-url" type="text" placeholder="https://gitlab.example.com" />
           </div>
-          <div class="field" style="margin-bottom:0">
+          <div class="field">
             <label for="f-label" id="lbl-label">Label (optional)</label>
             <input id="f-label" type="text" placeholder="Company GitLab" />
           </div>
-        </div>
-        <div class="field">
-          <label for="f-token" id="lbl-token">Personal Access Token (api, read_user — stored in OS keychain)</label>
-          <input id="f-token" type="password" placeholder="glpat-..." autocomplete="off" />
-        </div>
-        <div class="toolbar">
-          <button class="primary" id="btn-save">Save &amp; Test Connection</button>
-          <button id="btn-open-pat">Open PAT Page in Browser</button>
+          <div class="field">
+            <label for="f-token" id="lbl-token">Personal Access Token (api, read_user)</label>
+            <input id="f-token" type="password" placeholder="glpat-..." autocomplete="off" />
+          </div>
+          <div class="hint" id="form-hint">
+            Stored securely in OpenIDEA's OS keychain and bound strictly to this exact scheme, host, and port. SSH repositories still need a PAT once for GitLab REST API access.
+          </div>
+          <div class="form-actions">
+            <button class="primary" id="btn-save">Save &amp; Test Connection</button>
+            <button id="btn-open-pat">Open PAT Page in Browser</button>
+          </div>
         </div>
       </div>
     </div>
@@ -151,7 +294,7 @@
         const el = $("feedback");
         if (!text) { el.style.display = "none"; return; }
         el.textContent = text;
-        el.className = "msg" + (kind ? " " + kind : "");
+        el.className = "toast" + (kind ? " " + kind : "");
         el.style.display = "block";
       }
 
@@ -175,9 +318,14 @@
         detWrap.textContent = "";
         (data.detected || []).forEach((d) => {
           const b = document.createElement("div");
-          b.className = "banner";
+          b.className = "detected-banner";
           const txt = document.createElement("div");
-          txt.textContent = (i18n.detectedPrefix || "Detected project Git remote: ") + d.web + " (" + d.remote + ")";
+          txt.className = "detected-text";
+          txt.appendChild(document.createTextNode(i18n.detectedPrefix || "Detected project Git remote: "));
+          const code = document.createElement("code");
+          code.textContent = d.web;
+          txt.appendChild(code);
+          txt.appendChild(document.createTextNode(" (" + d.remote + ")"));
           const btn = document.createElement("button");
           btn.className = "primary sm";
           btn.textContent = i18n.quickFill || "Fill & Configure";
@@ -191,9 +339,10 @@
           detWrap.appendChild(b);
         });
 
+        const servers = data.servers || [];
+        $("count-pill").textContent = String(servers.length);
         const list = $("server-list");
         list.textContent = "";
-        const servers = data.servers || [];
         if (servers.length === 0) {
           const empty = document.createElement("div");
           empty.className = "empty";
@@ -201,88 +350,103 @@
           list.appendChild(empty);
           return;
         }
+
         servers.forEach((s) => {
           const card = document.createElement("div");
           card.className = "card";
 
-          const main = document.createElement("div");
-          main.className = "card-main";
+          const top = document.createElement("div");
+          top.className = "card-top";
 
-          const title = document.createElement("div");
-          title.className = "card-title";
-          const nameSpan = document.createElement("span");
-          nameSpan.textContent = s.label || s.host;
-          title.appendChild(nameSpan);
+          const avatar = document.createElement("div");
+          avatar.className = "avatar";
+          const initial = ((s.label || s.host || "G").trim()[0] || "G").toUpperCase();
+          avatar.textContent = initial;
+          const dot = document.createElement("span");
+          dot.className = "dot " + (s.tokenReady ? "ok" : s.needsConfirm ? "warn" : "err");
+          avatar.appendChild(dot);
 
-          const srcBadge = document.createElement("span");
-          srcBadge.className = "badge";
-          srcBadge.textContent = s.source;
-          title.appendChild(srcBadge);
+          const info = document.createElement("div");
+          info.className = "card-info";
 
-          const tokBadge = document.createElement("span");
+          const nameRow = document.createElement("div");
+          nameRow.className = "card-name-row";
+          const nameEl = document.createElement("span");
+          nameEl.className = "card-name";
+          nameEl.textContent = s.label || s.host;
+          nameRow.appendChild(nameEl);
+
+          const srcChip = document.createElement("span");
+          srcChip.className = "chip";
+          srcChip.textContent = s.source;
+          nameRow.appendChild(srcChip);
+
+          const stateChip = document.createElement("span");
           if (s.tokenReady) {
-            tokBadge.className = "badge ok";
-            tokBadge.textContent = i18n.tokenReady || "✓ Token bound";
+            stateChip.className = "chip ok";
+            stateChip.textContent = i18n.tokenReady || "✓ Token bound";
           } else if (s.needsConfirm) {
-            tokBadge.className = "badge warn";
-            tokBadge.textContent = i18n.needsConfirm || "⚠ Needs origin confirmation";
+            stateChip.className = "chip warn";
+            stateChip.textContent = i18n.needsConfirm || "⚠ Needs confirmation";
           } else {
-            tokBadge.className = "badge err";
-            tokBadge.textContent = i18n.tokenMissing || "✗ No token";
+            stateChip.className = "chip err";
+            stateChip.textContent = i18n.tokenMissing || "✗ No token";
           }
-          title.appendChild(tokBadge);
-          main.appendChild(title);
+          nameRow.appendChild(stateChip);
+          info.appendChild(nameRow);
 
-          const urlEl = document.createElement("div");
-          urlEl.className = "url";
-          urlEl.textContent = s.web;
-          main.appendChild(urlEl);
+          const originEl = document.createElement("div");
+          originEl.className = "origin";
+          originEl.textContent = s.web;
+          info.appendChild(originEl);
 
           if (s.testResult) {
             const st = document.createElement("div");
-            st.className = "status-line";
-            st.style.color = s.testOk ? "var(--ok)" : "var(--danger)";
+            st.className = "live-status " + (s.testOk ? "ok" : "err");
             st.textContent = s.testResult;
-            main.appendChild(st);
+            info.appendChild(st);
           }
 
-          const actions = document.createElement("div");
-          actions.className = "card-actions";
+          top.appendChild(avatar);
+          top.appendChild(info);
+          card.appendChild(top);
+
+          const footer = document.createElement("div");
+          footer.className = "card-footer";
 
           if (s.needsConfirm) {
             const cBtn = document.createElement("button");
             cBtn.className = "primary sm";
             cBtn.textContent = i18n.confirmOrigin || "Confirm Origin";
             cBtn.onclick = () => post({ op: "confirm-legacy", url: s.web });
-            actions.appendChild(cBtn);
+            footer.appendChild(cBtn);
           }
 
           const testBtn = document.createElement("button");
-          testBtn.className = "sm";
+          testBtn.className = "ghost sm";
           testBtn.textContent = i18n.test || "Test";
           testBtn.onclick = () => post({ op: "test-one", url: s.web });
-          actions.appendChild(testBtn);
+          footer.appendChild(testBtn);
 
           const editBtn = document.createElement("button");
-          editBtn.className = "sm";
+          editBtn.className = "ghost sm";
           editBtn.textContent = s.tokenReady ? (i18n.updateToken || "Update Token") : (i18n.setToken || "Set Token");
           editBtn.onclick = () => {
             $("f-url").value = s.web;
             $("f-label").value = s.label || s.host;
             $("f-token").focus();
           };
-          actions.appendChild(editBtn);
+          footer.appendChild(editBtn);
 
           if (s.accountId) {
             const rmBtn = document.createElement("button");
             rmBtn.className = "danger sm";
             rmBtn.textContent = i18n.remove || "Remove";
             rmBtn.onclick = () => post({ op: "remove", id: s.accountId });
-            actions.appendChild(rmBtn);
+            footer.appendChild(rmBtn);
           }
 
-          card.appendChild(main);
-          card.appendChild(actions);
+          card.appendChild(footer);
           list.appendChild(card);
         });
       }

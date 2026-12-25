@@ -79,13 +79,22 @@ description = "Per-server personal access tokens managed by GitLab: Manage Accou
 title = "GitLab"
 
 [[contributes.settings.pages]]
-id = "general"
-title = "GitLab"
-schema = "settings.schema.json"
+id = "servers"
+title = "Servers & Accounts"
+schema = "settings/servers.json"
 
 [[contributes.settings.pages.actions]]
 title = "Open Accounts & Servers Dashboard"
 command = "manage-accounts"
+
+[[contributes.settings.pages.actions]]
+title = "Test Connection"
+command = "test-connection"
+
+[[contributes.settings.pages]]
+id = "advanced"
+title = "Advanced & OAuth"
+schema = "settings/advanced.json"
 
 [[contributes.settings.pages.actions]]
 title = "Detect Project Server"
@@ -94,10 +103,6 @@ command = "configure-detected-server"
 [[contributes.settings.pages.actions]]
 title = "Import Local Credentials"
 command = "import-credentials"
-
-[[contributes.settings.pages.actions]]
-title = "Test Connection"
-command = "test-connection"
 
 [[contributes.cloneSources]]
 id = "gitlab"

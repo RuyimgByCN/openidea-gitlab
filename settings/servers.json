@@ -1,0 +1,38 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "server": {
+      "type": "string",
+      "title": "Primary GitLab server",
+      "description": "Default GitLab URL (e.g. https://gitlab.example.com). Leave empty for https://gitlab.com.",
+      "default": ""
+    },
+    "instances": {
+      "type": "array",
+      "title": "Self-managed GitLab instances",
+      "description": "Additional self-managed GitLab instances. Use the Accounts & Servers Dashboard below to manage tokens and test connections.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Name",
+            "default": "Company GitLab"
+          },
+          "url": {
+            "type": "string",
+            "title": "Server URL",
+            "default": "https://gitlab.example.com"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": true
+          }
+        }
+      }
+    }
+  }
+}
